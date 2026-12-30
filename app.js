@@ -30,7 +30,7 @@ window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.2.0'
+const appVersion='2.2.1'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
