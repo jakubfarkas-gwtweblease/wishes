@@ -1,4 +1,4 @@
-import {showsPlaces,ideaTypes,destination,idea,moveTrip,searchPlaces,aiBrief,normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
+import {googleMapsUrl,travelMap,keepPhotos,showsPlaces,ideaTypes,destination,idea,moveTrip,searchPlaces,aiBrief,normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
 import {ic} from './icons.js'
 const $=(s,b=document)=>b.querySelector(s), $$=(s,b=document)=>[...b.querySelectorAll(s)]
 const app=$('#app'),layer=$('#layer'),toast=$('#toast'),curtain=$('#curtain')
@@ -30,7 +30,7 @@ window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.3.0'
+const appVersion='2.4.0'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -192,7 +192,7 @@ function people(){
  </section>`
 }
 function nav(){
- return `<nav class="dock" aria-label="Main"><div class="navlinks">${action('search',ic('Search',22)+'<span>Search</span>','find','','Search everyone')}${icon('priorities','Star','Priority wishes','','',22)}${icon('settings','Ellipsis','Settings and backups','','',25)}</div>${plus('add')}</nav>`
+ return `<nav class="dock" aria-label="Main"><div class="navlinks">${action('search',ic('Search',22)+'<span>Search</span>','find','','Search everyone')}${icon('places','Plane','Travel',pid||'me','',23)}${icon('priorities','Star','Priority wishes','','',22)}${icon('settings','Ellipsis','Settings and backups','','',25)}</div>${plus('add')}</nav>`
 }
 function profile(p){
  const hide=state.prefs.mask
@@ -482,6 +482,7 @@ function changes(message,undo=false,reset=false){
 }
 function sheet(type,title,body,saveTitle='',back='',narrow=false){
  cancelEdge()
+ crop=null
  if(layer.hidden)focusBefore=document.activeElement
  const previous=modal
  if(exitAnim){exitAnim.cancel();exitAnim=null}
@@ -632,24 +633,26 @@ async function sendBrief(mode){
  }
 }
 
-function uploadBox(){
+function uploadBox(trip=modal==='place'||modal==='idea'){
  const x=draft.photo
- return `<div class="upload round"><button type="button" class="uploadbtn" data-act="upload" aria-label="Choose photo">${x?`<img src="${img(x)}" alt="">`:ic('Camera',28)}<i>${ic('Camera',15)}</i></button><div>${action('upload',x?'Change photo':'Upload photo','text')}${x?action('removephoto','Remove','text negative'):''}</div><input hidden type="file" id="photoFile" accept="image/*"></div>`
+ const picker='<input hidden type="file" id="photoFile" accept="image/*">'
+ if(trip&&!x)return `<div class="upload tripUpload">${action('upload',ic('Camera',20)+'Add photo','text addPhoto')}${picker}</div>`
+ return `<div class="upload ${trip?'tripUpload':'round'}"><button type="button" class="uploadbtn" data-act="upload" aria-label="Choose photo">${x?`<img src="${img(x)}" alt="">`:ic('Camera',28)}<i>${ic('Camera',15)}</i></button><div>${action('upload',x?'Change photo':'Upload photo','text')}${x?action('removephoto','Remove','text negative'):''}</div>${picker}</div>`
 }
 let reading=false,crop=null
 async function readPhoto(file){
- if(!file||!draft||modal!=='person'||reading)return
- const ref=draft,src=URL.createObjectURL(file)
+ if(!file||!draft||!['person','place','idea'].includes(modal)||reading)return
+ const ref=draft,src=URL.createObjectURL(file),box=$('.upload'),trip=modal!=='person'
  reading=true
  try{
   const photo=new Image()
   photo.src=src;await photo.decode()
-  const w=photo.naturalWidth,h=photo.naturalHeight,s=Math.min(w,h)
+  const w=photo.naturalWidth,h=photo.naturalHeight,ratio=trip?1.5:1,s=Math.min(w,h*ratio)
   if(!s)throw Error()
-  const c=document.createElement('canvas');c.width=c.height=Math.min(560,s)
+  const c=document.createElement('canvas')
+  c.width=Math.floor(Math.min(trip?960:560,s));c.height=Math.max(1,Math.round(c.width/ratio))
   const ctx=c.getContext('2d')
-  if(ref!==draft)return
-  const box=$('.upload')
+  if(ref!==draft||!box.isConnected)return
   box.innerHTML=`<div class="framing"><div class="preview circle"></div>
   <div class="framingtools"><span>Drag to position</span><input aria-label="Zoom" type="range" min="1" max="4" step="0.025" value="1">
   <div>${action('cancelcrop','Cancel','text')}${action('applycrop','Use photo','text')}</div></div></div>`
@@ -657,11 +660,11 @@ async function readPhoto(file){
   let cx=w/2,cy=h/2,last=null
   const zoom=$('input',box)
   function paint(){
-   const size=s/Number(zoom.value)
-   cx=Math.min(w-size/2,Math.max(size/2,cx));cy=Math.min(h-size/2,Math.max(size/2,cy))
+   const size=s/Number(zoom.value),height=size/ratio
+   cx=Math.min(w-size/2,Math.max(size/2,cx));cy=Math.min(h-height/2,Math.max(height/2,cy))
    ctx.fillStyle='#24282e';ctx.fillRect(0,0,c.width,c.height)
    ctx.imageSmoothingQuality='high'
-   ctx.drawImage(photo,cx-size/2,cy-size/2,size,size,0,0,c.width,c.height)
+   ctx.drawImage(photo,cx-size/2,cy-height/2,size,height,0,0,c.width,c.height)
   }
   c.onpointerdown=e=>{last=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)}
   c.onpointermove=e=>{
@@ -671,9 +674,11 @@ async function readPhoto(file){
    last=[e.clientX,e.clientY];paint()
   }
   c.onlostpointercapture=()=>{last=null};zoom.oninput=paint
-  paint();crop=()=>{ref.photo=c.toDataURL('image/jpeg',.86)}
+  paint();crop=()=>{ref.photo=c.toDataURL('image/jpeg',trip ? .81 : .86)}
   box.scrollIntoView({block:'nearest'})
- }catch{notify('Choose a photo your browser can open, such as a JPEG.')}
+ }catch{
+  if(box.isConnected){box.outerHTML=uploadBox();notify('Choose a photo your browser can open, such as a JPEG.')}
+ }
  finally{reading=false;URL.revokeObjectURL(src)}
 }
 function monthDay(s,key){
@@ -789,7 +794,8 @@ function renderPlaces(){
   const subtitle=match?match.title:[d.location,d.wish&&findG(d.wish)?.title].filter(Boolean).join(' · ')
   const count=d.ideas.length
   const progress=count?done+' of '+count+' done':'Add ideas'
-  return action('openplace',`<span class="placeMark">${ic(count&&count===done?'CircleCheck':'MapPin',22)}</span>
+  const mark=d.photo?`<img class="placeThumb" src="${img(d.photo)}" alt="" loading="lazy">`:`<span class="placeMark">${ic(count&&count===done?'CircleCheck':'MapPin',22)}</span>`
+  return action('openplace',`${mark}
   <span class="placeLabel"><b>${esc(d.title)}</b>${subtitle?`<small>${esc(subtitle)}</small>`:''}
   <span class="placeCount">${progress}${count?`<progress max="${count}" value="${done}" aria-label="Ideas completed"></progress>`:''}</span></span>${ic('ChevronRight',18)}`,'placeCard',d.id,'Open '+d.title)
  }).join(''):empty
@@ -805,18 +811,28 @@ function openPlace(id,fromSearch=false){
  destinationSheet(match?.id)
 }
 function travelLinks(item,d){
- const query=item===d?[d.title,d.location]:[item.kind==='go'&&item.title,item.location,d.title,d.location]
- const showMap=item===d||item.location||item.kind==='go'
- const url='https://maps.apple.com/?'+new URLSearchParams({q:query.filter(Boolean).join(', ')})
- const map=showMap?`<a class="mapLink" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(item.title)} in Maps">${ic('Navigate',15)}Maps</a>`:''
- return map||item.links.length?`<div class="travelLinks">${map}${links(item)}</div>`:''
+ const url=travelMap(item,d)
+ const map=url?`<a class="mapLink" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(item.title)} in Google Maps">${ic('Navigate',15)}Google Maps</a>`:''
+ const others=url?item.links.filter(l=>googleMapsUrl(l.url)!==url):item.links
+ return map||others.length?`<div class="travelLinks">${map}${links({links:others})}</div>`:''
+}
+function travelPhoto(item){
+ if(!item.photo)return ''
+ return action('viewphoto',`<img src="${img(item.photo)}" alt="" loading="lazy">`,'tripPhoto',item.id,'View photo of '+item.title)
+}
+function viewPhoto(id){
+ const d=findPlace(travel.active)
+ const item=d.id===id?d:d.ideas.find(i=>i.id===id)
+ if(!item?.photo)return
+ travel.scroll=$('#form').scrollTop
+ sheet('viewphoto','Photo',`<img class="tripFull" src="${img(item.photo)}" alt="${esc(item.title)}"><h3>${esc(item.title)}</h3>`,'','backdestination')
 }
 function travelIdea(i,d){
  const note=i.note?`<p class="note">${esc(i.note)}</p>`:''
  const place=i.location?`<small>${esc(i.location)}</small>`:''
  return `<article class="travelIdea ${i.done?'checked':''}" data-idea="${i.id}">
  ${icon('checkidea',i.done?'CircleCheck':'Circle',(i.done?'Reopen ':'Complete ')+i.title,i.id,'ideaCheck',22)}
- <div>${action('editidea',`<span><b>${esc(i.title)}</b>${place}</span>`+ic('Pencil',16),'ideaName',i.id,'Edit '+i.title)}
+ <div><div class="ideaTitle">${travelPhoto(i)}${action('editidea',`<span><b>${esc(i.title)}</b>${place}</span>`+ic('Pencil',16),'ideaName',i.id,'Edit '+i.title)}</div>
  ${note}${travelLinks(i,d)}</div></article>`
 }
 function destinationSheet(focusId=''){
@@ -830,6 +846,7 @@ function destinationSheet(focusId=''){
   ${items.map(i=>travelIdea(i,d)).join('')}</section>`
  }).join('')
  sheet('destination','Destination',`<section class="destinationHead">
+ ${travelPhoto(d)}
  <div class="travelHeading"><div><small>${esc(info)}</small><h2>${esc(d.title)}</h2>${d.location?`<p>${esc(d.location)}</p>`:''}</div>${icon('editplace','Pencil','Edit destination',d.id,'',19)}</div>
  ${d.note?`<p class="note">${esc(d.note)}</p>`:''}
  ${travelLinks(d,d)}</section>
@@ -854,8 +871,10 @@ function editTravel(isIdea,id='',kind='go'){
  sheet(isIdea?'idea':'place',title,`
  <div class="tripContext">${ic(isIdea?'MapPin':'UserRound',17)}${esc(isIdea?d.title:findP(travel.person).name)}</div>
  ${isIdea?types:''}
- ${label(isIdea?'Idea':'Destination',input('title',item.title,isIdea?ideaHints[item.kind]:'City, island or region','maxlength="150"'))}
- ${label(isIdea?'Address or area (optional)':'Country or area (optional)',input('location',item.location,isIdea?'Street, neighborhood or venue':'Add context for Maps','maxlength="250"'))}
+ ${label(isIdea?'Idea':'Destination',input('title',item.title,isIdea?ideaHints[item.kind]:'Country, city, island or region','maxlength="150"'))}
+ ${uploadBox(true)}
+ ${label(isIdea?'Address or area (optional)':'Country or area (optional)',input('location',item.location,isIdea?'Street, neighborhood or venue':'Add context for Google Maps','maxlength="250"'))}
+ ${label('Google Maps link (optional)',input('mapUrl',item.mapUrl,'Paste a Google Maps link','inputmode="url" autocapitalize="off" spellcheck="false"'))}
  ${isIdea?'':trip}
  ${label('Note',`<textarea name="note" rows="3" maxlength="10000" placeholder="${isIdea?'Tips, hours or what to order':'Things to remember'}">${esc(item.note)}</textarea>`)}
  ${linkEditor(item)}
@@ -866,7 +885,12 @@ function editTravel(isIdea,id='',kind='go'){
 function saveTravel(){
  const title=val('title')
  requireOK(title,modal==='idea'?'Enter an idea.':'Enter a destination.','title')
+ const raw=val('mapUrl'),pin=googleMapsUrl(raw)
+ requireOK(!raw||pin,'In Google Maps, tap Share → Copy link.','mapUrl')
  const item={...draft,title,location:val('location'),note:val('note'),links:readLinks()}
+ if(pin)item.mapUrl=pin
+ else delete item.mapUrl
+ if(!item.photo)delete item.photo
  setAiNote(item)
  if(modal==='idea'){
   item.kind=$('[name=ideaKind]:checked').value
@@ -1337,9 +1361,7 @@ async function restore(file){
  try{
   const raw=await file.text(),next=readBackup(raw,state.prefs),csv=!raw.replace(/^\ufeff/,'').trim().startsWith('{')
   const description=`Replace the current list with ${next.people.length} profiles, ${next.gifts.length} gifts and ${next.places?.length||0} destinations? ${csv?'CSV keeps your settings and matching photos on this device.':'This backup includes saved photos and settings.'}`
-  if(csv){
-   next.people.forEach(p=>p.photo=findP(p.id)?.photo||'')
-  }
+  if(csv)keepPhotos(next,state)
   confirmIt('Restore backup',description,'Restore',async()=>{
    const before=state
    try{
@@ -1429,6 +1451,7 @@ function act(a,id,el){
   case 'addevent':$('#events').insertAdjacentHTML('beforeend',eventFields());$('#events .entry:last-child input').focus();return
   case 'addlink':$('#links').insertAdjacentHTML('beforeend',linkFields());$('#links .entry:last-child input').focus();return
   case 'places':return openPlaces(id)
+  case 'viewphoto':return viewPhoto(id)
   case 'tripplaces':return openPlaces(g.person,id)
   case 'tripdetail':return detail(travel.origin)
   case 'placeslist':return showPlaces()

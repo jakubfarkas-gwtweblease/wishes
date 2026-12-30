@@ -150,8 +150,8 @@ h1 span{font:400 .78em -apple-system,BlinkMacSystemFont,Inter,sans-serif;color:v
  .navlinks{background:#30343d}
  .dock>.plus:not(:active){background:linear-gradient(140deg,#d2e3ff,#94baf8)}
 }
-.navlinks .icon{width:clamp(48px,15vw,61px);border-radius:25px}
-.find{flex:auto;justify-content:start;gap:10px;padding-left:13px;height:44px;border-radius:24px;color:#eaedf5;font-size:.95rem}
+.navlinks .icon{width:54px;min-width:44px;flex-shrink:1;border-radius:25px}
+.find{flex:1 0 auto;justify-content:start;gap:10px;padding-left:13px;height:44px;border-radius:24px;color:#eaedf5;font-size:.95rem}
 .find span{color:#d8dce7}
 .navlinks .icon:first-of-type{color:#f2f5ff}
 .plus{width:60px;height:60px;background:linear-gradient(140deg,#d2e3ff,#94baf8);color:#142237;box-shadow:inset 0 1px #ffffff7d,0 3px 14px #0003}
@@ -413,8 +413,13 @@ html::-webkit-scrollbar{display:none}
  .listname .switches .active{font-size:1.16rem}
  .datecontrol label svg{display:none}
  .planswitch button{font-size:.81rem}
- .navlinks .icon{width:43px}
- .find{padding-left:8px}
+ .navlinks .icon{width:44px}
+ .find{padding-left:8px;gap:6px}
+}
+@media(max-width:335px){
+ .navlinks{padding-inline:4px;gap:0}
+ .dock{gap:9px}
+ .find{padding-left:6px;gap:5px}
 }
 @media(min-width:820px){
  body{background:#181a20}
@@ -545,6 +550,19 @@ textarea[name="aiQuestion"]{min-height:66px}
 #destinations,.ideaGroups{display:grid;gap:12px}
 .placeCard{background:linear-gradient(115deg,#313a43,#30343e);padding:15px 12px;gap:12px}
 .placeMark{flex:none;display:grid;place-items:center;width:42px;height:42px;background:#82f6e315;border:1px solid #85f1e021;border-radius:14px;color:#9de8d9}
+.placeThumb{width:clamp(64px,21vw,94px);height:68px;border-radius:14px;flex:none;margin:-7px 0 -7px -5px}
+.tripPhoto,.tripFull{display:block;overflow:hidden;border-radius:14px;background:#17252d}
+.tripFull{height:auto;max-height:58dvh;object-fit:contain}
+.destinationHead>.tripPhoto{width:calc(100% + 16px);height:clamp(122px,19dvh,186px);margin:-8px -8px 14px}
+.ideaTitle{display:flex;align-items:center;gap:10px}
+.ideaTitle .tripPhoto{flex:none;width:clamp(54px,16vw,76px);height:50px;border-radius:11px;margin:5px 0}
+.ideaTitle .ideaName{flex:1}
+.tripUpload .addPhoto{width:100%;border-radius:14px;background:#a9caff0e;border:1px dashed #a9caff55;min-height:46px;font-size:.94rem}
+.tripUpload .uploadbtn{aspect-ratio:3/2;height:76px;flex:none}
+.tripUpload .framing{flex-direction:column;gap:10px}
+.tripUpload .preview{width:min(100%,360px)}
+.tripUpload .framingtools{width:min(100%,360px)}
+.tripUpload .framingtools span{text-align:center}
 .placeLabel,.travelHeading,.tripContext,.ideaName,.travelLinks{overflow-wrap:anywhere}
 .placeLabel b{font-size:1.18rem}
 .placeCount{color:#a7e4dc;font-size:.78rem;gap:10px;margin-top:7px}

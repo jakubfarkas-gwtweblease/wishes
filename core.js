@@ -71,7 +71,7 @@ export function moveTrip(data,wish,person){
 }
 export function searchPlaces(data,q='',person='',wish=''){
  const query=fold(q)
- const matches=item=>fold([item.title,item.location,item.note,...item.links.flatMap(l=>[l.label,l.url])].join(' ')).includes(query)
+ const matches=item=>fold([item.title,item.location,item.note,item.mapUrl,...item.links.flatMap(l=>[l.label,l.url])].join(' ')).includes(query)
  const hits=[]
  for(const d of data.places||[]){
   if(person&&d.person!==person||wish&&d.wish!==wish)continue
@@ -168,6 +168,26 @@ export function urlOf(raw){
  try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)&&u.hostname.includes('.')&&!u.username&&!u.password?u.href:''}catch{return ''}
 }
 export const host=s=>new URL(s).hostname.replace(/^www\./,'')
+// Accept Google Maps share links and full Maps URLs without resolving short links online.
+export function googleMapsUrl(raw){
+ if(typeof raw!=='string'||!raw)return ''
+ const value=urlOf(raw)
+ if(!value||value.length>10000)return ''
+ const u=new URL(value),h=u.hostname,path=u.pathname
+ if(u.port)return ''
+ const short=h==='maps.app.goo.gl'&&path.length>1||h==='goo.gl'&&path.startsWith('/maps/')
+ const google=/^(?:(?:www|maps)\.)?google\.(?:com|cat|[a-z]{2}|(?:co|com)\.[a-z]{2})$/.test(h)
+ if(!short&&!(google&&(/^\/maps(?:\/|$)/.test(path)||h.startsWith('maps.')&&path==='/')))return ''
+ u.protocol='https:'
+ return u.href
+}
+export function travelMap(item,d){
+ const pin=googleMapsUrl(item.mapUrl)||item.links.map(l=>googleMapsUrl(l.url)).find(Boolean)
+ if(pin)return pin
+ if(item!==d&&!item.location&&item.kind!=='go')return ''
+ const terms=item===d?[d.title,d.location]:[item.kind==='go'&&item.title,item.location,d.title,d.location]
+ return 'https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:terms.filter(Boolean).join(', ')})
+}
 export const rateValid=x=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<1e6
 export const complete=r=>currencies.slice(1).every(c=>rateValid(r?.[c]))
 export function parseRates(json,source){
@@ -214,6 +234,7 @@ const bool=x=>typeof x==='boolean'
 const day=x=>typeof x==='string'&&x.length===5&&validDate('2000-'+x)
 const goodLinks=list=>Array.isArray(list)&&list.every(l=>text(l?.label,150)&&text(l.url)&&l.url&&urlOf(l.url)===l.url)
 const goodTravelItem=x=>named(x?.title)&&text(x.location,250)&&validDate(x.added)&&text(x.note)&&validAiNote(x.aiNote)&&goodLinks(x.links)
+ &&(x.photo===undefined||goodImage(x.photo))&&(x.mapUrl===undefined||googleMapsUrl(x.mapUrl)===x.mapUrl)
 const ownsPlace=(data,d)=>data.people.some(p=>p.id===d.person)&&(d.wish===''||data.gifts.some(g=>g.id===d.wish&&g.person===d.person))
 export function validate(data){
  ensure(data?.version===1&&Array.isArray(data.people)&&data.people.length&&Array.isArray(data.gifts),'Choose a Wishes backup.')
@@ -261,8 +282,8 @@ export function validate(data){
 }
 const pKeys='id name scene birth nameday mom dad events sample'.split(' ')
 const gKeys=[...'id title category added star occasion kind low high currency links note bought paid paidCurrency sample'.split(' '),...planKeys]
-const placeKeys='id title location wish added links note aiNote'.split(' ')
-const ideaKeys='id kind title location done added links note aiNote'.split(' ')
+const placeKeys='id title location wish added links note aiNote mapUrl'.split(' ')
+const ideaKeys='id kind title location done added links note aiNote mapUrl'.split(' ')
 const headers=[...pKeys.map(k=>'person_'+k),...gKeys.map(k=>'gift_'+k)]
 function cell(v){
  let s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v)
@@ -313,7 +334,9 @@ export function readBackup(str,settings=prefs()){
  if(definitions)data.categories=JSON.parse(definitions)
  const places=new Map()
  if(cols.some(k=>k.startsWith('place_')||k.startsWith('idea_'))){
-  ensure(placeKeys.every(k=>cols.includes('place_'+k))&&ideaKeys.every(k=>cols.includes('idea_'+k)),'Keep all the destination and idea columns.')
+  // Older exports predate the optional Google Maps columns.
+  const present=prefix=>k=>k==='mapUrl'||cols.includes(prefix+'_'+k)
+  ensure(placeKeys.every(present('place'))&&ideaKeys.every(present('idea')),'Keep all the destination and idea columns.')
   data.places=[]
  }
  for(const row of rows){
@@ -342,6 +365,7 @@ export function readBackup(str,settings=prefs()){
    ensure(placeID,'Missing destination ID.')
    const d={...pick(placeKeys,'place'),person:p.id}
    if(!d.aiNote)delete d.aiNote
+   if(!d.mapUrl)delete d.mapUrl
    if(!places.has(placeID)){
     const place={...d,ideas:[]}
     places.set(placeID,place)
@@ -352,12 +376,27 @@ export function readBackup(str,settings=prefs()){
    if(ideaID||row[cols.indexOf('idea_title')]){
     const item=pick(ideaKeys,'idea')
     if(!item.aiNote)delete item.aiNote
+    if(!item.mapUrl)delete item.mapUrl
     place.ideas.push(item)
    }
   }
  }
  data.people.sort((a,b)=>(b.id==='me')-(a.id==='me'))
  return validate(data)
+}
+
+// Spreadsheets omit images. Match by stable IDs when restoring on the same device.
+export function keepPhotos(next,current){
+ const profiles=new Map(current.people.map(p=>[p.id,p.photo]))
+ for(const p of next.people)p.photo=profiles.get(p.id)||''
+ const existing=new Map((current.places||[]).map(d=>[d.id,d]))
+ for(const d of next.places||[]){
+  const before=existing.get(d.id)
+  if(!before)continue
+  if(before.photo)d.photo=before.photo
+  const photos=new Map(before.ideas.map(i=>[i.id,i.photo]))
+  for(const i of d.ideas)if(photos.get(i.id))i.photo=photos.get(i.id)
+ }
 }
 
 // Date keys are local calendar days. Never subtract local timestamps across DST.
