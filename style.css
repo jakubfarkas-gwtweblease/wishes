@@ -448,12 +448,12 @@ html::-webkit-scrollbar{display:none}
 @media(max-width:819px){
  /* Only the content scrolls. The dock has a row of its own above the home indicator. */
  html,body,#app{height:100%;overflow:hidden;overscroll-behavior:none}
- #app{height:100dvh;height:var(--standalone-height,100dvh)}
+ #app{height:var(--visible-height,100dvh);max-height:100%}
  .layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:0;overflow:hidden;isolation:isolate}
  .pane{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
  .pane::-webkit-scrollbar{display:none}
  .directory{grid-row:1;margin-top:var(--safeT);padding-top:10px;padding-bottom:3px}
- .dock{grid-row:2}
+ .dock{grid-row:2;padding-bottom:max(8px,calc(12px + var(--safeB) - var(--outside-bottom,0px)))}
  .person{scroll-margin-bottom:3px}
  .profile{position:absolute;inset:var(--safeT) 0 0;padding-top:0;z-index:6;background:var(--bg);touch-action:pan-y pinch-zoom}
  .profile.draggingBack{will-change:transform;box-shadow:-8px 0 30px #0005;user-select:none;-webkit-user-select:none}

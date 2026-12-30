@@ -6,21 +6,31 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const img=x=>esc(x)
 const findP=id=>state.people.find(p=>p.id===id), findG=id=>state.gifts.find(g=>g.id===id)
 const wide=matchMedia('(min-width: 820px)')
-// In a full-screen portrait Home Screen app the screen stays the same size
-// while WebKit changes its visual viewport for the status bar or keyboard.
+// In standalone WebKit the bottom of the drawable viewport can be above
+// the bottom of the screen. Always fit the dock inside the smaller viewport.
 function fitHomeScreen(){
- const fullPhone=navigator.standalone===true&&!wide.matches&&screen.height>screen.width&&
-  Math.abs(document.documentElement.clientWidth-screen.width)<2
- if(fullPhone)app.style.setProperty('--standalone-height',screen.height+'px')
- else app.style.removeProperty('--standalone-height')
+ if(wide.matches)return
+ const root=document.documentElement,v=window.visualViewport
+ const height=Math.floor(Math.min(root.clientHeight,innerHeight,
+  v&&Math.abs(v.scale-1)<.01&&v.height>0?v.height:Infinity))
+ if(height<=0)return
+ // Some Home Screen launches already exclude an entire status-bar strip
+ // below the content. Count that space once, and keep a small edge gap.
+ const top=parseFloat(getComputedStyle(root).getPropertyValue('--safeT'))||0
+ const gap=screen.height-height
+ const clipped=navigator.standalone===true&&top>0&&screen.height>screen.width&&
+  Math.abs(root.clientWidth-screen.width)<2&&Math.abs(gap-top)<2
+ app.style.setProperty('--visible-height',height+'px')
+ app.style.setProperty('--outside-bottom',(clipped?gap:0)+'px')
 }
 fitHomeScreen()
 window.addEventListener('pageshow',fitHomeScreen)
 window.addEventListener('resize',fitHomeScreen)
+window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.0.2'
+const appVersion='2.0.3'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -1118,7 +1128,7 @@ function cover(){
 }
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)cover()
- else if(state){rollover();render();syncWindow();updateDaily()}
+ else if(state){fitHomeScreen();rollover();render();syncWindow();updateDaily()}
 })
 window.addEventListener('pagehide',cover)
 window.addEventListener('online',()=>{if(state)updateDaily()})
