@@ -1,6 +1,30 @@
 export const planKeys=['remindOn','buyOn','giveOn']
 export const cats=['Meals','Techs','Gadgets','Clothing','Travel & Experiences','Sport','Other']
 export const symbols=['Utensils','Laptop','Headphones','Shirt','Plane','Dumbbell','Package']
+export const categoryIcons=[...symbols,'Gift','Heart','Star','Camera','ShoppingBag','Flower','Cake','Palette','Sparkles','Pin','Euro','Image','CalendarHeart']
+const defaultCategories=()=>cats.map((name,i)=>({name,icon:symbols[i]}))
+export function categoryProblem(list){
+ if(!Array.isArray(list)||!list.length)return 'Keep at least one category.'
+ const seen=new Set()
+ for(const c of list){
+  if(typeof c?.name!=='string'||!fold(c.name)||c.name!==c.name.trim()||/[\x00-\x1f]/.test(c.name))return 'Enter a category name.'
+  if(c.name.length>40)return 'Use up to 40 characters.'
+  const key=fold(c.name).replace(/\s+/g,' ')
+  if(key==='all'||key==='all categories')return 'That name is reserved for filters.'
+  if(seen.has(key))return 'That category already exists.'
+  if(!categoryIcons.includes(c.icon))return 'Choose a category icon.'
+  seen.add(key)
+ }
+ return ''
+}
+export function changeCategories(data,list,from='',to=''){
+ const error=categoryProblem(list)
+ if(error)throw Error(error)
+ const names=new Set(list.map(c=>c.name))
+ const gifts=data.gifts.map(g=>g.category===from?{...g,category:to}:g)
+ ensure(gifts.every(g=>names.has(g.category)),'Choose a category for existing wishes.')
+ return {...data,categories:list,gifts}
+}
 export const scenes=['Glacier','Rose','Sage','Iris','Amber','Lagoon','Plain']
 export const colors=['#a4c7ff','#f4bdcc','#a4dac5','#c6bdff','#f7ca99','#9de1e8','#c3c6d0']
 export const currencies=['EUR','USD','THB','AED']
@@ -36,7 +60,7 @@ export const gift=id=>({id:uid(),person:id,title:'',category:'Other',added:today
 const prefs=()=>({gradients:true,auto:true,mask:false,onLeave:false,source:'',updated:'',rates:{},asOf:''})
 export function firstRun(){
  const me={...person(),id:'me',name:'Me'}
- return {version:1,people:[me],gifts:[],prefs:prefs()}
+ return {version:1,people:[me],gifts:[],categories:defaultCategories(),prefs:prefs()}
 }
 export const numeric=k=>['exact','estimate','range'].includes(k)
 const validNum=x=>Number.isFinite(x)&&x>=0&&x<=1e12
@@ -123,6 +147,10 @@ const bool=x=>typeof x==='boolean'
 const day=x=>typeof x==='string'&&x.length===5&&validDate('2000-'+x)
 export function validate(data){
  ensure(data?.version===1&&Array.isArray(data.people)&&data.people.length&&Array.isArray(data.gifts),'Choose a Wishes backup.')
+ data.categories??=defaultCategories()
+ const error=categoryProblem(data.categories)
+ ensure(!error,error)
+ const names=new Set(data.categories.map(c=>c.name))
  const pids=new Set(),gids=new Set()
  const key=(value,ids)=>{ensure(typeof value==='string'&&/^[\w-]{1,100}$/.test(value)&&!ids.has(value),'Invalid or duplicate ID.');ids.add(value)}
  ensure(data.people[0]?.id==='me','Your main profile is missing.')
@@ -136,7 +164,7 @@ export function validate(data){
   key(g.id,gids)
   delete g.image
   for(const key of planKeys){g[key]??='';ensure(g[key]===''||validDate(g[key]),'Check the dates on each plan.')}
-  ensure(pids.has(g.person)&&named(g.title)&&cats.includes(g.category)&&validDate(g.added)&&text(g.note)&&named(g.occasion),'Check gift details and categories.')
+  ensure(pids.has(g.person)&&named(g.title)&&names.has(g.category)&&validDate(g.added)&&text(g.note)&&named(g.occasion),'Check gift details and categories.')
   ensure([g.sample,g.star].every(bool)&&(g.bought===''||validDate(g.bought))&&currencies.includes(g.paidCurrency)&&(g.paid===null||validNum(g.paid)),'Check purchase details.')
   ensure(currencies.includes(g.currency)&&Object.hasOwn(prices,g.kind)&&(!numeric(g.kind)||validNum(g.low))&&(g.kind!=='range'||validNum(g.high)&&g.high>=g.low),'Check prices and currencies.')
   ensure(Array.isArray(g.links)&&g.links.every(l=>text(l.label,150)&&text(l.url)&&l.url&&urlOf(l.url)===l.url),'Check website links.')
@@ -156,11 +184,11 @@ function cell(v){
  return '"'+s.replaceAll('"','""')+'"'
 }
 export function csvOut(s){
- const rows=[headers]
+ const rows=[[...headers,'categories']]
  for(const p of s.people){
   const gifts=s.gifts.filter(g=>g.person===p.id)
   if(!gifts.length)gifts.push({})
-  for(const g of gifts)rows.push([...pKeys.map(k=>p[k]),...gKeys.map(k=>g[k])])
+  for(const g of gifts)rows.push([...pKeys.map(k=>p[k]),...gKeys.map(k=>g[k]),rows.length===1?s.categories:''])
  }
  return '\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')
 }
@@ -187,6 +215,8 @@ export function readBackup(str,settings=prefs()){
  const [cols,...rows]=csvRows(str)
  ensure(cols&&headers.slice(0,-planKeys.length).every(col=>cols.includes(col)),'Use a Wishes CSV with its original column names.')
  const data={version:1,people:[],gifts:[],prefs:clone(settings)}
+ const definitions=rows.find(row=>row[cols.indexOf('categories')])?.[cols.indexOf('categories')]
+ if(definitions)data.categories=JSON.parse(definitions)
  for(const row of rows){
   ensure(row.length===cols.length,'A CSV row has missing columns.')
   function pick(keys,prefix){
@@ -248,6 +278,10 @@ export function reconcile(base,mine,latest,restore=false){
  if(restore)return null
  const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b)
  const next={...latest,prefs:{...latest.prefs}}
+ if(!same(mine.categories,base.categories)){
+  if(!same(latest.categories,base.categories)&&!same(mine.categories,latest.categories))return null
+  next.categories=mine.categories
+ }
  const currency=new Set(['auto','updated','asOf','rates','source'])
  for(const [k,v] of Object.entries(mine.prefs)){
   if(same(v,base.prefs[k]))continue
@@ -271,10 +305,12 @@ export function reconcile(base,mine,latest,restore=false){
   next[field]=[...new Set([...ids,...remote.keys()])].filter(id=>remote.has(id)).map(id=>remote.get(id))
  }
  if(next.gifts.some(g=>!next.people.some(p=>p.id===g.person)))return null
+ if(next.categories&&next.gifts.some(g=>!next.categories.some(c=>c.name===g.category)))return null
  return next
 }
 export function normalize(data){
  if(!data)return null
+ data.categories??=defaultCategories()
  data.prefs.gradients??=true
  for(const g of data.gifts){delete g.image;for(const k of planKeys)g[k]??=''}
  return data

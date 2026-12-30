@@ -1,4 +1,4 @@
-import {normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,cats,symbols,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
+import {normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
 import {ic} from './icons.js'
 const $=(s,b=document)=>b.querySelector(s), $$=(s,b=document)=>[...b.querySelectorAll(s)]
 const app=$('#app'),layer=$('#layer'),toast=$('#toast'),curtain=$('#curtain')
@@ -30,7 +30,7 @@ window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.0.3'
+const appVersion='2.1.0'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -208,10 +208,13 @@ function profile(p){
  </div>`
 }
 const filtered=(f=filter)=>Object.entries(blank()).some(([k,v])=>v!==f[k])||!!f.cat
+const categoryNames=()=>state.categories.map(c=>c.name)
+const categorySymbol=name=>state.categories.find(c=>c.name===name)?.icon||'Package'
 function catbar(){
- return `<div class="categories" aria-label="Categories">${['',...cats].map((c,i)=>action('cat',(i?ic(symbols[i-1],17):'')+`<span>${c||'All'}</span>`,category===c?'current':'',c)).join('')}</div>`
+ if(state.prefs.mask)return '<div class="categories" hidden></div>'
+ const tabs=[{name:''},...state.categories].map(({name,icon:symbol})=>action('cat',(symbol?ic(symbol,17):'')+'<span>'+esc(name||'All')+'</span>',category===name?'current':'',name)).join('')
+ return `<div class="catBar"><div class="categories" aria-label="Categories">${tabs}</div>${icon('managecategories','Pencil','Edit categories','','catEdit',18)}</div>`
 }
-
 function links(g){
  return g.links.length?`<div class="links">${g.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${ic('Link',14)}<span>${esc(l.label||host(l.url))}</span></a>`).join('')}</div>`:''
 }
@@ -220,9 +223,9 @@ function money(g){
  return `<div class="price ${!numeric(g.kind)&&!g.bought?'soft':''}"><b>${esc(v.label)}</b>${v.foreign?action(v.value===null?'rates':'update',esc(v.eur)+ic('RefreshCw',14),'convert','','Update exchange rates'):''}</div>`
 }
 function categoryBadge(g){
- const index=cats.indexOf(g.category)
+ const symbol=categorySymbol(g.category),index=categoryIcons.indexOf(symbol)%7
  const ink=['#ffbe8e','#9ad9ff','#c5b2ff','#ffafc8','#8eefda','#c7e89a','#d7dde9'][index]
- return `<span class="badge" style="--ink:${ink}" aria-label="${esc(g.category)}" title="${esc(g.category)}">${ic(symbols[index],23)}</span>`
+ return `<span class="badge" style="--ink:${ink}" aria-label="${esc(g.category)}" title="${esc(g.category)}">${ic(symbol,23)}</span>`
 }
 function giftCard(g,global=false){
  const p=findP(g.person)
@@ -268,6 +271,8 @@ function positionList(section,y,expanded){
  section.scrollTop=y
 }
 function render(reset=false){
+ if(category&&!categoryNames().includes(category))category=''
+ if(globalFilter.cat&&!categoryNames().includes(globalFilter.cat))globalFilter.cat=''
  cancelEdge()
  const directory=$('.directory')
  const x=$('.categories')?.scrollLeft||0,r=$('.wishpane')?.scrollTop||0
@@ -517,7 +522,7 @@ function dismissSheet(){
  if(!exitAnim)return closeSheet()
  exitAnim.onfinish=()=>{exitAnim=null;if(panel.isConnected)closeSheet()}
 }
-const hasEdits=()=>['gift','person','buy','rates','plan','filters','searchfilters','duplicate','move'].includes(modal)
+const hasEdits=()=>['category','dropcategory','gift','person','buy','rates','plan','filters','searchfilters','duplicate','move'].includes(modal)
 layer.addEventListener('pointerdown',e=>{
  if(hasEdits()||wide.matches||!e.isPrimary||e.button!==0||e.target.closest('button')||!e.target.closest('.handle,header'))return
  pull={id:e.pointerId,from:e.clientY,panel:$('.sheet'),t:performance.now(),dy:0}
@@ -661,10 +666,11 @@ function linkFields(link={}){
 }
 function editGift(id,owner,when){
  const g=draft=id?clone(findG(id)):gift(owner||'me')
+ if(!id)g.category=category||(categoryNames().includes('Other')?'Other':state.categories[0].name)
  if(when)g[when]=selected
  sheet('gift',id?'Edit wish':'New wish',`
  ${label('Wish',input('title',g.title,'What would you like?','maxlength="140"'))}
- <div class="pair">${label('For',personSelect(g.person))+label('Category',select('category',cats,g.category))}</div>
+ <div class="pair">${label('For',personSelect(g.person))+label('Category',select('category',categoryNames(),g.category,'Category'))}</div>
  <div class="feature">
  ${label('Price',select('kind',Object.entries(prices),g.kind))}
  <div id="pricebox"><div class="amounts"><div>${num('low',g.low,'Amount')}</div><div id="maxprice">${num('high',g.high,'Maximum')}</div>${chooseCurrency('currency',g.currency)}</div><div id="equiv"></div></div>
@@ -734,7 +740,7 @@ function buy(id){
 function filters(global=false){
  const current=global?globalFilter:filter
  sheet(global?'searchfilters':'filters','Filter & sort',`
- ${global?label('Category',select('category',[['','All categories'],...cats],current.cat)):''}
+ ${global?label('Category',select('category',[['','All categories'],...categoryNames()],current.cat,'Category')):''}
  ${label('Sort by',select('order',[['new','Newest first'],['old','Oldest first'],['low','Lowest price'],['high','Highest price'],['priority','Priority first']],current.order))}
  <div class="pair">${label('Min. EUR',num('min',current.min,'Any'))+label('Max. EUR',num('max',current.max,'Any'))}</div>
  <div class="pair">${label('Added from',dateField('from',current.from))+label('Added until',dateField('to',current.to))}</div>
@@ -795,7 +801,7 @@ function scheduleDay(){
 }
 function showPicks(){
  const list=selectGifts(state,{q:val('pickplan'),status:planType==='giveOn'?'all':'open'})
- $('#picks').innerHTML=list.length?`<div class="group">${list.map(g=>row('scheduleditem',symbols[cats.indexOf(g.category)],g.title,findP(g.person).name+(g.bought?' · Bought':'')+(g[planType]?' · '+shortDay(g[planType]):''),g.id)).join('')}</div>`:'<p class="hint">No matching wishes</p>'
+ $('#picks').innerHTML=list.length?`<div class="group">${list.map(g=>row('scheduleditem',categorySymbol(g.category),g.title,findP(g.person).name+(g.bought?' · Bought':'')+(g[planType]?' · '+shortDay(g[planType]):''),g.id)).join('')}</div>`:'<p class="hint">No matching wishes</p>'
 }
 let scope='all',globalFilter={...blank(),cat:''}
 function search(focus=true){
@@ -809,7 +815,7 @@ function results(){
  const list=selectGifts(state,{q,status:scope,...globalFilter})
  $('#results').innerHTML=`<div class="switches scopes">${[['all','All'],['star','Priority'],['bought','Bought']].map(([v,n])=>action('scope',n,scope===v?'active':'',v)).join('')}</div>
  ${people.length?`<div class="resultspeople">${people.map(p=>action('person',face(p)+`<span>${esc(p.name)}</span>`,'mini',p.id)).join('')}</div>`:''}
- <div class="group">${list.map(g=>row('detail',g.bought?'ShoppingBag':g.star?'Star':symbols[cats.indexOf(g.category)],g.title,findP(g.person).name+' · '+price(g,state.prefs.rates).label+(g.bought?' · Bought':''),g.id)).join('')}</div>${!list.length&&!people.length?'<p class="hint">No results</p>':''}`
+ <div class="group">${list.map(g=>row('detail',g.bought?'ShoppingBag':g.star?'Star':categorySymbol(g.category),g.title,findP(g.person).name+' · '+price(g,state.prefs.rates).label+(g.bought?' · Bought':''),g.id)).join('')}</div>${!list.length&&!people.length?'<p class="hint">No results</p>':''}`
 }
 
 let registration,checkingApp=false
@@ -876,10 +882,107 @@ async function updateApp(button){
   button.disabled=false
  }
 }
+let categoryOrigin='',categoryScroll=0,editIndex=-1
+function openCategories(origin){
+ categoryOrigin=origin
+ categoryScroll=0
+ categoryManager()
+}
+function categoryManager(focusIndex=-1){
+ const reordering=modal==='categories'
+ const list=state.categories
+ sheet('categories','Categories',`
+ <div class="group">${row('addcategory','CirclePlus','Add category','','','addCategory')}</div>
+ <div class="group catList">${list.map(({name,icon:symbol},i)=>`<div class="catItem">
+ ${action('editcategory',ic(symbol,21)+'<span>'+esc(name)+'</span>'+ic('Pencil',15),'row',String(i),'Edit '+name)}
+ ${['Up','Down'].map((direction,j)=>`<button type="button" class="icon" data-act="category${direction}" data-id="${i}" aria-label="Move ${esc(name)} ${direction.toLowerCase()}" ${i===(j?list.length-1:0)?'disabled':''}>${ic('Arrow'+direction,18)}</button>`).join('')}
+ </div>`).join('')}</div>
+ <p class="hint">Changes apply to everyone’s wishlist and bought items.</p>`,'',categoryOrigin)
+ if(reordering){
+  $('.sheet').style.animation='none'
+  $('.shade').style.animation='none'
+ }
+ $('#form').scrollTop=categoryScroll
+ if(focusIndex>=0){
+  const button=$$('.catItem .row')[focusIndex]
+  button?.scrollIntoView({block:'nearest'})
+ }
+}
+function editCategory(index){
+ if(modal==='categories')categoryScroll=$('#form').scrollTop
+ editIndex=index
+ const item=state.categories[index],symbol=item?.icon||'Gift'
+ sheet('category',item?'Edit category':'New category',`
+ ${label('Name',input('categoryName',item?.name,'Category name','aria-label="Category name" maxlength="40"'))}
+ <div class="feature"><h3>Icon</h3><div class="catIcons" role="radiogroup" aria-label="Category icon">
+ ${categoryIcons.map(k=>`<label><input type="radio" name="categoryIcon" value="${k}" aria-label="${k.replace(/([a-z])([A-Z])/g,'$1 $2')}" ${symbol===k?'checked':''}><span>${ic(k,22)}</span></label>`).join('')}
+ </div></div>
+ ${item&&state.categories.length>1?action('deletecategory',ic('Trash2',18)+'Remove category','text negative'):''}`,'Save','categories')
+ if(!item)$('[name=categoryName]').focus({preventScroll:true})
+}
+function removeCategory(){
+ const item=state.categories[editIndex]
+ const others=categoryNames().filter(n=>n!==item.name)
+ if(!others.length)return
+ const used=state.gifts.some(g=>g.category===item.name)
+ sheet('dropcategory','Remove category',`
+ <p class="explain">Remove <strong>${esc(item.name)}</strong> for everyone?${used?' All its wishes and bought items will move with their details intact.':''}</p>
+ ${used?label('Move items to',select('destination',[['','Choose a category'],...others],'','Move items to')):''}
+ ${action('confirmcategory','Remove category','danger')}
+ ${action('returncategory','Cancel','secondary')}`,'','returncategory')
+}
+function saveCategory(){
+ const list=state.categories.slice()
+ const from=list[editIndex]?.name
+ const name=val('categoryName'),item={name,icon:$('[name=categoryIcon]:checked').value}
+ if(from)list[editIndex]=item
+ else list.push(item)
+ const error=categoryProblem(list)
+ requireOK(!error,error,'categoryName')
+ commitCategories(list,from,name,from?editIndex:list.length-1)
+}
+function confirmCategory(){
+ const list=state.categories.slice()
+ const to=$('[name=destination]')?val('destination'):''
+ if(!to&&$('[name=destination]'))return problem('Choose where to move the items.',$('[name=destination]'))
+ const [removed]=list.splice(editIndex,1)
+ commitCategories(list,removed.name,to)
+}
+function moveCategory(i,delta){
+ const list=state.categories.slice(),j=i+delta
+ if(!list[j])return
+ categoryScroll=$('#form').scrollTop
+ ;[list[i],list[j]]=[list[j],list[i]]
+ commitCategories(list,'','',j)
+}
+async function commitCategories(list,from,to,focusIndex=-1){
+ if(layer.hasAttribute('aria-busy'))return
+ const before=state
+ layer.setAttribute('aria-busy','true')
+ try{
+  state=changeCategories(state,list,from,to)
+  await save()
+  if(from&&category===from)category=to
+  if(from&&globalFilter.cat===from)globalFilter.cat=to
+  render()
+  const bar=$('.categories'),active=$('.categories .current')
+  if(bar&&active){
+   const bounds=bar.getBoundingClientRect(),chip=active.getBoundingClientRect()
+   if(chip.right>bounds.right||chip.left<bounds.left)bar.scrollLeft+=chip.left-bounds.left-16
+  }
+  if(['category','dropcategory','categories'].includes(modal))categoryManager(focusIndex)
+ }catch(e){
+  if(e.message!=='Newer changes')state=before
+  render()
+  notify(e.message==='Newer changes'?'List changed in another window. Try again.':'Could not save categories. Please try again.')
+ }finally{layer.removeAttribute('aria-busy')}
+}
+
 function settings(){
  const s=state.prefs
  sheet('settings','Settings',`
- <div class="group">${row('rates','Euro','Exchange rates',s.updated?s.source+' · '+dayLabel(s.asOf,true):'EUR · USD · THB · AED')}
+ <div class="group">${row('managecategories','LayoutGrid','Edit categories')}
+ ${row('rates','Euro','Exchange rates',s.updated?s.source+' · '+dayLabel(s.asOf,true):'EUR · USD · THB · AED')}
  ${toggle('gradients','Card gradients',s.gradients,'Palette')}
  ${toggle('onLeave','Hide when I leave',s.onLeave,'EyeOff')}</div>
  <div class="group">${row('updateapp','RefreshCw','Update app','Version '+appVersion)}</div>
@@ -977,7 +1080,8 @@ function submit(){
  try{
   requireOK(!reading,'Wait for the photo to finish.')
   crop?.()
-  if(modal==='person')savePerson()
+  if(modal==='category')saveCategory()
+  else if(modal==='person')savePerson()
   else if(modal==='gift')saveGift()
   else if(modal==='plan')savePlan()
   else if(modal==='rates')saveRates()
@@ -1010,7 +1114,7 @@ function privacy(){
 function act(a,id,el){
  if(!curtain.hidden&&a!=='reveal')return
  if(state.prefs.mask&&!['privacy','reveal','home','weekprev','weeknext','today','daypick','person','close','dismiss','status','cat'].includes(a)){notify('Tap the eye to show private details.');return}
- if(exitAnim)return
+ if(exitAnim||layer.hasAttribute('aria-busy'))return
  const g=id&&findG(id)
  switch(a){
   case 'reveal':curtain.hidden=true;app.inert=!layer.hidden;layer.inert=false;return
@@ -1078,6 +1182,15 @@ function act(a,id,el){
   case 'scope':scope=id;$('#modalHeading').textContent=scope==='star'?'Priorities':scope==='bought'?'Bought':'Search';return results()
   case 'priorities':case 'search':globalFilter={...blank(),cat:''};scope=a==='search'?'all':'star';query='';return search()
   case 'settings':return settings()
+  case 'managecategories':return openCategories(modal==='settings'?'settings':'')
+  case 'categories':return categoryManager()
+  case 'addcategory':return editCategory(-1)
+  case 'editcategory':return editCategory(+id)
+  case 'categoryUp':return moveCategory(+id,-1)
+  case 'categoryDown':return moveCategory(+id,1)
+  case 'deletecategory':return removeCategory()
+  case 'returncategory':return editCategory(editIndex)
+  case 'confirmcategory':return confirmCategory()
   case 'updateapp':return updateApp(el)
   case 'rates':return rateSettings()
   case 'update':return updateRates(true)
