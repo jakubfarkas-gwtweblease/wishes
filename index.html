@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1c1e24">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Wishes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="A personal wishlist for gifts, people and special days.">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Wishes</title>
+<link rel="manifest" href="./app.webmanifest">
+<link rel="apple-touch-icon" href="./assets/icon-180.png">
+<link rel="icon" href="./assets/icon-192.png">
+<link rel="preload" href="./assets/DMSans_700Bold.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<main id="app"><div class="start" aria-label="Loading"></div></main>
+<div id="layer" hidden></div>
+<div id="curtain" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<input type="file" id="importer" accept=".json,.csv,text/csv,application/json" hidden>
+<noscript>Turn on JavaScript to use Wishes.</noscript>
+</body></html>

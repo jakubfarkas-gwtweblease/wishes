@@ -1,0 +1,292 @@
+export const planKeys=['remindOn','buyOn','giveOn']
+export const cats=['Meals','Techs','Gadgets','Clothing','Travel & Experiences','Sport','Other']
+export const symbols=['Utensils','Laptop','Headphones','Shirt','Plane','Dumbbell','Package']
+export const scenes=['Glacier','Rose','Sage','Iris','Amber','Lagoon','Plain']
+export const colors=['#a4c7ff','#f4bdcc','#a4dac5','#c6bdff','#f7ca99','#9de1e8','#c3c6d0']
+export const currencies=['EUR','USD','THB','AED']
+export const prices={exact:'Exact price',estimate:'Rough estimate',range:'Price range',unknown:'Not sure yet',waiting:'Not announced',free:'Free',none:'No price'}
+export const occasions=['Just because','Birthday','Christmas','Name day','Mother’s Day','Father’s Day','Anniversary','Other']
+export const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)
+export const clone=x=>JSON.parse(JSON.stringify(x))
+export const pad=n=>String(n).padStart(2,'0')
+export const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
+export const today=()=>ymd(new Date())
+export const validDate=str=>typeof str==='string' && /^\d{4}-\d\d-\d\d$/.test(str)&&ymd(new Date(str+'T12:00:00'))===str
+export const dayLabel=(s,year=false)=>s?new Date((s.length===5?'2000-':'')+s+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:year?'numeric':undefined}):''
+export const age=(b,t=today())=>b?+t.slice(0,4)-Number(b.slice(0,4))-(t.slice(5)<b.slice(5)?1:0):''
+export function parentDay(mother,date=today()){
+  let year=+date.slice(0,4)
+  for(let i=0;i<2;i++,year++){
+    const d=new Date(year,mother?4:5,1,12)
+    d.setDate(1+(7-d.getDay())%7+(mother?7:14))
+    if(ymd(d)>=date)return ymd(d)
+  }
+}
+export function dates(p,start=today()){
+ const res=[]
+ if(p.birth)res.push(['Cake','Birthday',p.birth.slice(5)])
+ if(p.nameday)res.push(['Flower','Name day',p.nameday])
+ if(p.mom)res.push(['Heart','Mother’s Day',parentDay(true,start)])
+ if(p.dad)res.push(['Heart','Father’s Day',parentDay(false,start)])
+ p.events.forEach(e=>res.push(['CalendarDays',e.name,e.day]))
+ return res
+}
+export const person=(scene=0)=>({id:uid(),name:'',photo:'',scene,birth:'',nameday:'',mom:false,dad:false,events:[],sample:false})
+export const gift=id=>({id:uid(),person:id,title:'',category:'Other',added:today(),remindOn:'',buyOn:'',giveOn:'',kind:'unknown',low:null,high:null,currency:'EUR',occasion:'Just because',note:'',links:[],star:false,bought:'',paid:null,paidCurrency:'EUR',sample:false})
+const prefs=()=>({gradients:true,auto:true,mask:false,onLeave:false,source:'',updated:'',rates:{},asOf:''})
+export function firstRun(){
+ const me={...person(),id:'me',name:'Me'}
+ return {version:1,people:[me],gifts:[],prefs:prefs()}
+}
+export const numeric=k=>['exact','estimate','range'].includes(k)
+const validNum=x=>Number.isFinite(x)&&x>=0&&x<=1e12
+export function amount(str){
+ if(str==null||String(str).trim()==='')return null
+ const s=String(str).trim().replace(/\s/g,'').replace(',','.')
+ return /^\d+(?:\.\d{0,2})?$/.test(s)&&validNum(Number(s))?Number(s):NaN
+}
+export function cash(n,code='EUR'){
+ const s=n.toLocaleString('en-US',{minimumFractionDigits:Math.round(n*100)%100?2:0,maximumFractionDigits:2})
+ return code==='EUR'?'€'+s:s+' '+code
+}
+export function price(g,rates,paid=true){
+ let {kind,low,high,currency}=g
+ if(paid&&g.bought&&g.paid!==null){kind='exact';low=g.paid;currency=g.paidCurrency}
+ if(!numeric(kind))return {label:prices[kind],value:kind==='free'?0:null,foreign:false,high:kind==='free'?0:null}
+ const rate=currency==='EUR'?1:rates[currency], foreign=currency!=='EUR'
+ const range=kind==='range', hi=range?high:low
+ const label=(kind==='estimate'?'≈ ':'')+(range?(currency==='EUR'?cash(low):cash(low).slice(1))+'–':'')+cash(hi,currency)
+ const value=rate?low/rate:null
+ const eur=foreign?(rate?'≈ '+cash(value)+(range?'–'+cash(hi/rate):''):'Set rates'):''
+ return {label,eur,foreign,value,high:rate?hi/rate:null}
+}
+export function total(list,rates){
+ let min=0,max=0,known=0,pending=0
+ for(const g of list){
+  const v=price(g,rates)
+  if(v.value==null){if(g.kind!=='none')pending++;continue}
+  min+=v.value;max+=v.high;known++
+ }
+ return (known?'Est. '+cash(min)+(max-min>.005?' – '+cash(max):''):'')+(pending?(known?' · ':'')+pending+' unpriced':'')
+}
+export const fold=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
+export function urlOf(raw){
+ let s=String(raw).trim()
+ if(!s||/[\s\\]/.test(s))return ''
+ if(!/^[a-z][a-z0-9+.-]*:/i.test(s))s='https://'+s
+ try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)&&u.hostname.includes('.')&&!u.username&&!u.password?u.href:''}catch{return ''}
+}
+export const host=s=>new URL(s).hostname.replace(/^www\./,'')
+export const rateValid=x=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<1e6
+export const complete=r=>currencies.slice(1).every(c=>rateValid(r?.[c]))
+export function parseRates(json,source){
+ const rates={},times=[]
+ for(const c of currencies.slice(1)){
+  if(source==='Frankfurter'){
+   const r=json.find(x=>x.base==='EUR'&&x.quote===c)
+   if(r){rates[c]=r.rate;times.push(r.date)}
+  }else {rates[c]=json.eur[c.toLowerCase()];times.push(json.date)}
+ }
+ if(!complete(rates)||times.some(d=>!validDate(d)))throw new Error('Missing rates')
+ return {rates,asOf:times.sort()[0],source,updated:new Date().toISOString()}
+}
+export function selectGifts(data,{pid='',cat='',status='open',q='',min='',max='',order='new',from='',to='',priority=false}){
+ const find=fold(q)
+ const names=new Map(data.people.map(p=>[p.id,p.name]))
+ const computed=new Map()
+ const list=data.gifts.filter(g=>{
+  if(pid&&g.person!==pid||cat&&g.category!==cat)return false
+  if(status==='open'&&g.bought||status==='bought'&&!g.bought||status==='star'&&(!g.star||g.bought)||priority&&!g.star)return false
+  if(from&&g.added<from||to&&g.added>to)return false
+  if(find&&!fold([g.title,names.get(g.person),g.note,g.occasion,g.category,...g.links.flatMap(l=>[l.label,l.url])].join(' ')).includes(find))return false
+  const p=price(g,data.prefs.rates);computed.set(g,p.value)
+  if(min!==''&&(p.high===null||p.high<amount(min))||max!==''&&(p.value===null||p.value>amount(max)))return false
+  return true
+ })
+ return list.sort((a,b)=>{
+  const field=status==='bought'?'bought':'added'
+  if(order==='priority'&&a.star!==b.star)return Number(b.star)-Number(a.star)
+  if(order==='low'||order==='high'){
+   const x=computed.get(a),y=computed.get(b)
+   if(x===null||y===null)return Number(x===null)-Number(y===null)
+   if(x!==y)return (x-y)*(order==='high'?-1:1)
+  }
+  return (order==='old'?1:-1)*a[field].localeCompare(b[field])
+ })
+}
+
+function ensure(ok,why='Invalid Wishes backup'){if(!ok)throw new Error(why)}
+const goodImage=x=>typeof x==='string'&&(!x||(/^data:image\/(?:jpeg|webp|png);base64,[A-Za-z0-9+/]+=*$/.test(x)&&x.length<3000000))
+const text=(x,max=10000)=>typeof x==='string'&&x.length<=max
+const named=x=>text(x,150)&&!!x.trim()
+const bool=x=>typeof x==='boolean'
+const day=x=>typeof x==='string'&&x.length===5&&validDate('2000-'+x)
+export function validate(data){
+ ensure(data?.version===1&&Array.isArray(data.people)&&data.people.length&&Array.isArray(data.gifts),'Choose a Wishes backup.')
+ const pids=new Set(),gids=new Set()
+ const key=(value,ids)=>{ensure(typeof value==='string'&&/^[\w-]{1,100}$/.test(value)&&!ids.has(value),'Invalid or duplicate ID.');ids.add(value)}
+ ensure(data.people[0]?.id==='me','Your main profile is missing.')
+ for(const p of data.people){
+  key(p.id,pids)
+  if(/^sample[0-4]$/.test(p.photo))p.photo=''
+  ensure(named(p.name)&&goodImage(p.photo)&&Number.isInteger(p.scene)&&scenes[p.scene],'Check profile names, photos and card colors.')
+  ensure([p.sample,p.mom,p.dad].every(bool)&&(p.birth===''||validDate(p.birth))&&(p.nameday===''||day(p.nameday))&&Array.isArray(p.events)&&p.events.every(e=>named(e.name)&&day(e.day)),'Check the dates on each profile.')
+ }
+ for(const g of data.gifts){
+  key(g.id,gids)
+  delete g.image
+  for(const key of planKeys){g[key]??='';ensure(g[key]===''||validDate(g[key]),'Check the dates on each plan.')}
+  ensure(pids.has(g.person)&&named(g.title)&&cats.includes(g.category)&&validDate(g.added)&&text(g.note)&&named(g.occasion),'Check gift details and categories.')
+  ensure([g.sample,g.star].every(bool)&&(g.bought===''||validDate(g.bought))&&currencies.includes(g.paidCurrency)&&(g.paid===null||validNum(g.paid)),'Check purchase details.')
+  ensure(currencies.includes(g.currency)&&Object.hasOwn(prices,g.kind)&&(!numeric(g.kind)||validNum(g.low))&&(g.kind!=='range'||validNum(g.high)&&g.high>=g.low),'Check prices and currencies.')
+  ensure(Array.isArray(g.links)&&g.links.every(l=>text(l.label,150)&&text(l.url)&&l.url&&urlOf(l.url)===l.url),'Check website links.')
+ }
+ const s=data.prefs
+ ensure(s&&[s.auto,s.mask,s.onLeave].every(bool)&&text(s.source,50)&&(!s.updated||Number.isFinite(Date.parse(s.updated)))&&(!s.asOf||validDate(s.asOf))&&s.rates&&typeof s.rates==='object'&&Object.entries(s.rates).every(([c,r])=>currencies.slice(1).includes(c)&&rateValid(r)),'Invalid settings.')
+ s.gradients??=true
+ ensure(bool(s.gradients),'Check the card color setting.')
+ return data
+}
+const pKeys='id name scene birth nameday mom dad events sample'.split(' ')
+const gKeys=[...'id title category added star occasion kind low high currency links note bought paid paidCurrency sample'.split(' '),...planKeys]
+const headers=[...pKeys.map(k=>'person_'+k),...gKeys.map(k=>'gift_'+k)]
+function cell(v){
+ let s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v)
+ if(/^\s*[=+\-@'\t\r]/.test(s))s="'"+s
+ return '"'+s.replaceAll('"','""')+'"'
+}
+export function csvOut(s){
+ const rows=[headers]
+ for(const p of s.people){
+  const gifts=s.gifts.filter(g=>g.person===p.id)
+  if(!gifts.length)gifts.push({})
+  for(const g of gifts)rows.push([...pKeys.map(k=>p[k]),...gKeys.map(k=>g[k])])
+ }
+ return '\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')
+}
+function csvRows(str){
+ const out=[]
+ let row=[],val='',quoted=false
+ const separator=str.split(/\r?\n/)[0].includes(';')?';':','
+ const end=()=>{row.push(val.replace(/^'(?=\s*[=+\-@'\t\r])/,''));val=''}
+ for(let i=0;i<str.length;i++){
+  const c=str[i]
+  if(c==='"'&&quoted&&str[i+1]==='"'){val+='"';i++}
+  else if(c==='"')quoted=!quoted
+  else if(!quoted&&c===separator)end()
+  else if(!quoted&&(c==='\r'||c==='\n')){end();if(row.some(v=>v!==''))out.push(row);row=[];if(c==='\r'&&str[i+1]==='\n')i++}
+  else val+=c
+ }
+ ensure(!quoted,'Missing a closing quote in the CSV.')
+ if(val||row.length){end();out.push(row)}
+ return out
+}
+export function readBackup(str,settings=prefs()){
+ str=str.replace(/^\ufeff/,'').trim()
+ if(str[0]==='{')return validate(JSON.parse(str))
+ const [cols,...rows]=csvRows(str)
+ ensure(cols&&headers.slice(0,-planKeys.length).every(col=>cols.includes(col)),'Use a Wishes CSV with its original column names.')
+ const data={version:1,people:[],gifts:[],prefs:clone(settings)}
+ for(const row of rows){
+  ensure(row.length===cols.length,'A CSV row has missing columns.')
+  function pick(keys,prefix){
+   return Object.fromEntries(keys.map(k=>{
+    const v=row[cols.indexOf(prefix+'_'+k)]??''
+    if(['star','mom','dad','sample'].includes(k))return [k,/^(true|1|yes)$/i.test(v)]
+    if(['links','events'].includes(k))return [k,JSON.parse(v||'[]')]
+    if(['low','high','paid'].includes(k))return [k,amount(v)]
+    return [k,k==='scene'?Number(v):v]
+   }))
+  }
+  const p=pick(pKeys,'person'),g=pick(gKeys,'gift')
+  if(!data.people.some(x=>x.id===p.id))data.people.push({...p,photo:''})
+  if(g.id||g.title)data.gifts.push({...g,person:p.id,id:g.id||uid()})
+ }
+ data.people.sort((a,b)=>(b.id==='me')-(a.id==='me'))
+ return validate(data)
+}
+
+// Date keys are local calendar days. Never subtract local timestamps across DST.
+export function shiftDay(day, count){
+ const d=new Date(day+'T12:00:00')
+ d.setDate(d.getDate()+count)
+ return ymd(d)
+}
+export const daysApart=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000)
+export const monday=day=>shiftDay(day,-((new Date(day+'T12:00:00').getDay()+6)%7))
+export function occasionsBetween(p,start,end){
+ const result=[]
+ for(const [icon,label,key] of dates(p,start)){
+  if(key.length>5){
+   if(key<=end)result.push({icon,label,date:key,person:p.id})
+   continue
+  }
+  for(let y=+start.slice(0,4);y<=+end.slice(0,4);y++){
+   const date=y+'-'+key
+   if(date>=start&&date<=end&&validDate(date))result.push({icon,label,date,person:p.id})
+  }
+ }
+ return result.sort((a,b)=>a.date.localeCompare(b.date))
+}
+export function plansFor(g){
+ return planKeys.filter(k=>g[k]&&(!g.bought||k==='giveOn')).map(k=>({key:k,date:g[k],person:g.person,id:g.id}))
+}
+export function schedule(data,start,end,overdue=false){
+ const events=data.people.flatMap(p=>occasionsBetween(p,start,end))
+ for(const g of data.gifts){
+  for(const plan of plansFor(g)){
+   if(plan.date<=end&&(overdue||plan.date>=start))events.push(plan)
+  }
+ }
+ return events.sort((a,b)=>a.date.localeCompare(b.date)||planKeys.indexOf(a.key)-planKeys.indexOf(b.key))
+}
+
+// Called only on a concurrent write. Never replace a newer gift with a stale list.
+export function reconcile(base,mine,latest,restore=false){
+ if(!latest)return mine
+ if(!base)return latest
+ if(restore)return null
+ const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b)
+ const next={...latest,prefs:{...latest.prefs}}
+ const currency=new Set(['auto','updated','asOf','rates','source'])
+ for(const [k,v] of Object.entries(mine.prefs)){
+  if(same(v,base.prefs[k]))continue
+  if(currency.has(k)&&latest.prefs.updated!==base.prefs.updated)continue
+  next.prefs[k]=v
+ }
+ for(const field of ['people','gifts']){
+  const a=base[field],b=mine[field],c=latest[field]
+  if(same(a,b))continue
+  if(same(a,c)){next[field]=b;continue}
+  const index=list=>new Map(list.map(row=>[row.id,row]))
+  const old=index(a),current=index(b),remote=index(c)
+  for(const key of new Set([...old.keys(),...current.keys()])){
+   const original=old.get(key),edit=current.get(key),other=remote.get(key)
+   if(same(original,edit))continue
+   if(!same(original,other)&&!same(edit,other))return null
+   if(edit)remote.set(key,edit);else remote.delete(key)
+  }
+  const order=list=>list.map(x=>x.id)
+  const ids=same(order(a),order(b))?order(c):order(b)
+  next[field]=[...new Set([...ids,...remote.keys()])].filter(id=>remote.has(id)).map(id=>remote.get(id))
+ }
+ if(next.gifts.some(g=>!next.people.some(p=>p.id===g.person)))return null
+ return next
+}
+export function normalize(data){
+ if(!data)return null
+ data.prefs.gradients??=true
+ for(const g of data.gifts){delete g.image;for(const k of planKeys)g[k]??=''}
+ return data
+}
+export function upcomingDates(p,start){
+ return dates(p,start).map(([icon,label,key])=>{
+  if(key.length>5)return {icon,label,date:key}
+  let year=+start.slice(0,4)
+  while(year<10000){
+   const date=year+'-'+key
+   if(date>=start&&validDate(date))return {icon,label,date}
+   year++
+  }
+ }).filter(Boolean).sort((a,b)=>a.date.localeCompare(b.date))
+}

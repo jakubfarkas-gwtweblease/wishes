@@ -1,0 +1,961 @@
+import {normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,cats,symbols,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
+import {ic} from './icons.js'
+const $=(s,b=document)=>b.querySelector(s), $$=(s,b=document)=>[...b.querySelectorAll(s)]
+const app=$('#app'),layer=$('#layer'),toast=$('#toast'),curtain=$('#curtain')
+const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+const img=x=>esc(x)
+const findP=id=>state.people.find(p=>p.id===id), findG=id=>state.gifts.find(g=>g.id===id)
+const wide=matchMedia('(min-width: 820px)')
+const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
+let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
+const dbkey='wishes.weekly.1'
+function openDB(){
+ return new Promise((ok,no)=>{
+  const req=indexedDB.open(dbkey,1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('wishes')
+  req.onerror=req.onblocked=()=>no(req.error)
+  req.onsuccess=()=>{db=req.result;db.onversionchange=()=>db.close();const r=db.transaction('wishes').objectStore('wishes').get('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}
+ })
+}
+let baseline=null,stamp='',inFlight=0,stale=false,refreshAfterMerge=false,channel
+try{channel=new BroadcastChannel(dbkey)}catch{}
+const snapshot=d=>typeof structuredClone==='function'?structuredClone(d):clone(d)
+function unpack(raw){
+ if(!raw)return null
+ const {_stamp,...body}=raw
+ return normalize(body)
+}
+function save(restore=false){
+ const mine=snapshot(state),prior=baseline,expected=stamp,token=uid()
+ if(storeType==='memory')return Promise.reject(Error('No storage'))
+ baseline=mine;stamp=token;inFlight++
+ return new Promise((ok,no)=>{
+  let record=mine,conflict=null,overlap=false
+  const prepare=raw=>{
+   if(raw&&(raw._stamp||'')!==expected){
+    overlap=true
+    const latest=unpack(raw)
+    record=reconcile(prior,mine,latest,restore)
+    if(!record){conflict=raw;return null}
+   }
+   return {...record,_stamp:token}
+  }
+  const finish=()=>{
+   if(conflict){
+    if(stamp===token){
+     stamp=conflict._stamp||'';baseline=unpack(conflict)
+     if(!restore){state=snapshot(baseline);revision++;closeSheet();render()}
+    }
+    no(Error('Newer changes'));return
+   }
+   if(overlap&&stamp===token){
+    baseline=record
+    if(!modal){state=snapshot(record);render()}else{stale=true;refreshAfterMerge=true}
+   }
+   channel?.postMessage(token)
+   ok()
+  }
+  if(storeType==='local'){
+   const raw=prepare(JSON.parse(localStorage.getItem(dbkey)||'null'))
+   if(raw)localStorage.setItem(dbkey,JSON.stringify(raw))
+   finish();return
+  }
+  const t=db.transaction('wishes','readwrite'),store=t.objectStore('wishes'),r=store.get('data')
+  r.onsuccess=()=>{try{const raw=prepare(r.result);if(raw)store.put(raw,'data')}catch{t.abort()}}
+  t.oncomplete=finish
+  t.onabort=t.onerror=()=>no(t.error||Error('Write failed'))
+ }).catch(err=>{
+  if(stamp===token){stamp=expected;baseline=prior}
+  throw err
+ }).finally(()=>{inFlight--;if(stale&&!inFlight&&!modal)syncWindow()})
+}
+function persist(){return save().catch(e=>notify(e.message==='Newer changes'?'Another window changed this item. Its newer version was kept. Please retry.':'Not saved on this device. Export JSON now.',null,8000))}
+async function syncWindow(){
+ if(!state||storeType==='memory')return
+ if(modal||inFlight){stale=true;return}
+ stale=false
+ const expected=stamp
+ try{
+  const fresh=storeType==='local'?JSON.parse(localStorage.getItem(dbkey)||'null'):await new Promise((ok,no)=>{
+   const request=db.transaction('wishes').objectStore('wishes').get('data')
+   request.onsuccess=()=>ok(request.result);request.onerror=()=>no(request.error)
+  })
+  if(!fresh||expected!==stamp)return
+  if(inFlight||modal){stale=true;return}
+  if((fresh._stamp||'')===stamp&&!refreshAfterMerge)return
+  refreshAfterMerge=false
+  const masked=state.prefs.mask
+  stamp=fresh._stamp||'';baseline=unpack(fresh);state=snapshot(baseline)
+  if(masked)state.prefs.mask=true
+  revision++;undoAction=null;toast.hidden=true;render()
+ }catch{stale=true}
+}
+if(channel)channel.onmessage=()=>syncWindow()
+window.addEventListener('storage',e=>{if(e.key===dbkey)syncWindow()})
+function notify(msg,undo=null,ms=undo?6500:3000){
+ clearTimeout(timer);undoAction=undo
+ toast.innerHTML=`<span>${esc(msg)}</span>${undo?'<button data-act="undo">Undo</button>':''}`
+ toast.hidden=false
+ timer=setTimeout(()=>{toast.hidden=true;undoAction=null},ms)
+}
+const action=(a,inner,cl='',id='',aria='')=>`<button type="button" class="${cl}" data-act="${a}" data-id="${esc(id)}" ${aria?'aria-label="'+esc(aria)+'" title="'+esc(aria)+'"':''}>${inner}</button>`
+const icon=(a,i,label,id='',cl='',size=24)=>action(a,ic(i,size),'icon '+cl,id,label)
+const eye=()=>icon('privacy',state.prefs.mask?'EyeOff':'Eye',state.prefs.mask?'Show private details':'Hide private details','','',22)
+const plus=(act,id='')=>icon(act,'Plus','Add'+(act==='newgift'?' a gift':''),id,'plus',31)
+let selected=today(),currentDay=selected
+const planLabels={remindOn:'Review',buyOn:'Buy',giveOn:'Give'}
+const planIcons={remindOn:'Bell',buyOn:'ShoppingBag',giveOn:'Gift'}
+const preferLess=matchMedia('(prefers-reduced-motion: reduce)')
+const ease='cubic-bezier(.2,.82,.22,1)'
+const animate=(el,frames,duration=330,easing=ease)=>!preferLess.matches&&el?.animate?.(frames,{duration,easing})
+const dateText=(day,format)=>new Date(day+'T12:00:00').toLocaleDateString('en-GB',format)
+const shortDay=day=>dayLabel(day,day.slice(0,4)!==currentDay.slice(0,4))
+const theme=(i,preview=false)=>`--tone:${colors[preview||state.prefs.gradients?i:6]};--fill:var(--mix${preview||state.prefs.gradients?i:6})`
+const initials=name=>name.split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase()
+function face(p,cl='',hide=state.prefs.mask){
+ return `<span class="avatar ${cl}">${hide||(!p.photo&&p.id==='me'&&p.name==='Me')?ic('UserRound',29):p.photo?`<img src="${img(p.photo)}" alt="">`:esc(initials(p.name))}</span>`
+}
+const countdown=n=>n===0?'today':n===1?'tomorrow':'in '+n+' days'
+function personCard(p){
+ const hide=state.prefs.mask
+ const events=hide?[]:occasionsBetween(p,currentDay,shiftDay(currentDay,7))
+ const next=events[0]
+ const info=next?`<span class="upcoming">${ic(next.icon,15)}<span>${esc(next.label)} ${countdown(daysApart(currentDay,next.date))}</span>${events.length>1?`<small>+${events.length-1}</small>`:''}</span>`:''
+ const title=`<span class="identity"><span class="name"><b>${hide?'*****':esc(p.name)}</b>${!hide&&p.id==='me'&&p.name.toLowerCase()!=='me'?'<small>Me</small>':''}</span>${info}</span>`
+ return `<article class="person ${next?'soon':''} ${pid===p.id?'chosen':''}" style="${theme(hide?6:p.scene)}">
+ ${action('person',face(p)+title+ic('ChevronRight',19),'openperson',p.id)}
+ </article>`
+}
+function weekRow(start,neighbor=false){
+ const events=state.prefs.mask?[]:schedule(state,start,shiftDay(start,6))
+ return `<div class="week" ${neighbor?'inert aria-hidden="true"':''}>${Array.from({length:7},(_,i)=>{
+  const d=shiftDay(start,i),lit=d===selected,now=d===currentDay
+  const onDay=events.filter(e=>e.date===d)
+  const plan=onDay.some(e=>e.key),special=onDay.some(e=>!e.key)
+  const label=dateText(d,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+(plan?', planned items':'')+(special?', special date':'')
+  return `<button type="button" class="weekday ${lit?'lit':''} ${now?'now':''}" data-act="daypick" data-id="${d}" aria-label="${label}" aria-pressed="${lit}" ${now?'aria-current="date"':''}>${lit?'<u class="selection"></u>':''}<span>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][i]}</span><b>${+d.slice(8)}</b><i>${plan?'<em></em>':''}${special?'<em class="special"></em>':''}</i></button>`
+ }).join('')}</div>`
+}
+function calendar(){
+ const d=monday(selected)
+ return `<section class="weekview" aria-label="Weekly calendar">
+ <header class="mast"><label class="month"><h1>${dateText(selected,{month:'long'})} <span>${selected.slice(0,4)}</span></h1>${ic('ChevronDown',16)}<input type="date" name="jump" min="1901-01-01" max="9998-12-31" aria-label="Jump to date" value="${selected}"></label>
+ <div class="tools">${action('today','Today','today')}${eye()}</div></header>
+ <div class="pager">${icon('weekprev','ChevronLeft','Previous week','','weekarrow',19)}
+ <div class="viewport"><div class="track">${weekRow(shiftDay(d,-7),true)}${weekRow(d)}${weekRow(shiftDay(d,7),true)}</div></div>
+ ${icon('weeknext','ChevronRight','Next week','','weekarrow',19)}</div>
+ ${agenda()}</section>`
+}
+function agendaItem(item){
+ const p=findP(item.person),g=item.key&&findG(item.id)
+ const late=item.date<selected
+ const main=g?g.title:p.name
+ const meta=g?planLabels[item.key]+' · '+p.name:item.label
+ const glyph=ic(g?planIcons[item.key]:item.icon,21)
+ const iconText=`<span class="agendaicon">${glyph}</span><span class="agendaTitle"><b>${esc(main)}</b><span>${esc(meta)}${late?`<i> · Overdue ${shortDay(item.date)}</i>`:''}</span></span>`
+ return `<div class="task ${item.key||'occasion'} ${late?'late':''}">${action(g?'detail':'person',iconText,'taskmain',g?g.id:p.id)}${g?icon(item.key==='buyOn'?'buy':item.key==='remindOn'?'reviewed':'given', 'Circle',item.key==='buyOn'?'Mark as bought':item.key==='remindOn'?'Mark as reviewed':'Mark as given',g.id,'checkplan',23):icon('person','ChevronRight','Open profile',p.id,'openplan',18)}</div>`
+}
+function agenda(){
+ if(state.prefs.mask)return `<div class="agenda emptyplan">${action('privacy',ic('EyeOff',18)+'Private','quiet')}</div>`
+ const events=schedule(state,selected,selected,selected===currentDay).sort((a,b)=>Number(a.date<selected)-Number(b.date<selected))
+ const label=selected===currentDay?'today':shortDay(selected)
+ if(!events.length)return `<div class="agenda emptyplan"><span>${ic('CalendarCheck',19)}No plans ${label}</span>${action('schedule',ic('Plus',17)+'Schedule','quiet')}</div>`
+ const renderRows=items=>items.map(agendaItem).join('')
+ return `<div class="agenda" aria-live="polite">${renderRows(events.slice(0,3))}${events.length>3?`<details><summary>Show ${events.length-3} more</summary>${renderRows(events.slice(3))}</details>`:''}</div>`
+}
+function people(){
+ return `<section class="pane directory">${calendar()}
+ <div class="peoplehead"><h2>People</h2>${icon('newperson','UserRoundPlus','Add person','','',21)}</div>
+ <div class="stack">${state.people.map(personCard).join('')}</div>
+ </section>`
+}
+function nav(){
+ return `<nav class="dock" aria-label="Main"><div class="navlinks">${action('search',ic('Search',22)+'<span>Search</span>','find','','Search everyone')}${icon('priorities','Star','Priority wishes','','',22)}${icon('settings','Ellipsis','Settings and backups','','',25)}</div>${plus('add')}</nav>`
+}
+function profile(p){
+ const hide=state.prefs.mask
+ const ds=hide?[]:upcomingDates(p,currentDay)
+ return `<header class="profiletop">${action('home',ic('ChevronLeft',22)+'People','back')}<div class="tools">${wide.matches?'':eye()}${action('editperson','Edit','edit',p.id,'Edit profile')}</div></header>
+ <div class="hero" style="${theme(hide?6:p.scene)}">
+ <div class="bio">
+ ${action('editperson',face(p),'picture',p.id,'Change profile picture')}
+ <div class="who"><h2>${hide?'*****':esc(p.name)}</h2>
+ ${hide?'<p>******</p>':p.birth?`<p>${dayLabel(p.birth,true)} <span>·</span> ${age(p.birth)} yrs</p>`:p.id==='me'?'<p>My wishlist</p>':''}</div>
+ </div>
+ ${hide?'':ds.length?`<div class="dates">${ds.map(e=>action('editperson',ic(e.icon,16)+`<span>${esc(e.label)}</span><b>${dayLabel(e.date)}</b>`,'day '+(daysApart(currentDay,e.date)<=7?'near':''),p.id)).join('')}</div>`:action('editperson',ic('CalendarHeart',17)+'Add special dates','dateadd',p.id)}
+ </div>`
+}
+const filtered=(f=filter)=>Object.entries(blank()).some(([k,v])=>v!==f[k])||!!f.cat
+function catbar(){
+ return `<div class="categories" aria-label="Categories">${['',...cats].map((c,i)=>action('cat',(i?ic(symbols[i-1],17):'')+`<span>${c||'All'}</span>`,category===c?'current':'',c)).join('')}</div>`
+}
+
+function links(g){
+ return g.links.length?`<div class="links">${g.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${ic('Link',14)}<span>${esc(l.label||host(l.url))}</span></a>`).join('')}</div>`:''
+}
+function money(g){
+ const v=price(g,state.prefs.rates)
+ return `<div class="price ${!numeric(g.kind)&&!g.bought?'soft':''}"><b>${esc(v.label)}</b>${v.foreign?action(v.value===null?'rates':'update',esc(v.eur)+ic('RefreshCw',14),'convert','','Update exchange rates'):''}</div>`
+}
+function categoryBadge(g){
+ const index=cats.indexOf(g.category)
+ const ink=['#ffbe8e','#9ad9ff','#c5b2ff','#ffafc8','#8eefda','#c7e89a','#d7dde9'][index]
+ return `<span class="badge" style="--ink:${ink}" aria-label="${esc(g.category)}" title="${esc(g.category)}">${ic(symbols[index],23)}</span>`
+}
+function giftCard(g,global=false){
+ const p=findP(g.person)
+ if(state.prefs.mask)return `<article class="gift private"><span class="badge">${ic('Gift',22)}</span><div><h3>*******</h3><span>*****</span></div></article>`
+ return `<article class="gift" style="${theme(p.scene)}">
+ ${action('detail','', 'hit',g.id,'View '+g.title)}
+ ${categoryBadge(g)}
+ <div class="giftinfo">
+ <h3>${esc(g.title)}</h3>
+ <div class="metadata">${global?`<strong>${esc(p.name)}</strong> · `:''}Added ${dayLabel(g.added,g.added.slice(0,4)!==today().slice(0,4))}</div>
+ </div>
+ ${g.note?`<span class="excerpt">${esc(g.note)}</span>`:''}
+ <div class="commerce">${money(g)}${links(g)}</div>
+ ${g.bought?`<span class="purchase">${ic('Check',14)}Bought ${dayLabel(g.bought,true)}</span>`:''}
+ ${planButton(g)}
+ <div class="shortcuts">
+ ${action('star',ic('Star',21,g.star),'icon '+(g.star?'gold':''),g.id,g.star?'Remove priority':'Make priority')}
+ ${icon('buy',g.bought?'CircleCheck':'ShoppingBag',g.bought?'Edit purchase':'Mark as bought',g.id,g.bought?'mint':'',19)}
+ </div>
+ </article>`
+}
+function listHTML(list,global){
+ if(!list.length)return `<section class="empty">${ic('Gift',36)}<h3>${filtered()||category?'No matches':status==='bought'?'No purchases yet':status==='star'?'No priorities yet':'No wishes yet'}</h3>${filtered()||category?action('clear','Clear filters','text'):status==='open'?action('newgift','Add a wish','text',global?'':pid):''}</section>`
+ return list.map(g=>giftCard(g,global)).join('')
+}
+function wishlist(p){
+ const list=selectGifts(state,{pid:p.id,status,cat:category,...filter})
+ const est=total(state.gifts.filter(g=>g.person===p.id&&!g.bought),state.prefs.rates)
+ return `<section class="pane wishpane profile">${profile(p)}
+ <div class="sectiontitle">
+ <div class="listname"><div class="switches">${[['open','Wishlist'],['bought','Bought']].map(([v,n])=>action('status',n,status===v?'active':'',v)).join('')}</div>
+ ${status==='open'&&!state.prefs.mask&&est?`<small>${esc(est)}</small>`:''}</div>
+ ${icon('filter','SlidersHorizontal','Filter and sort','',filtered()?'tinted':'',21)}${plus('newgift',p.id)}</div>
+ ${catbar()}
+ <div class="giftlist">${listHTML(list,false)}</div>
+ </section>`
+}
+function resetFilter(){status='open';category='';filter=blank()}
+function render(reset=false){
+ const x=$('.categories')?.scrollLeft||0,y=$('.directory')?.scrollTop||0,r=$('.wishpane')?.scrollTop||0
+ if(pid&&!findP(pid))pid=''
+ if(wide.matches&&!pid)pid=state.people[1]?.id||'me'
+ app.className=pid?'viewProfile':''
+ app.innerHTML=`<div class="layout">${wide.matches||!pid?people():''}${pid?wishlist(findP(pid)):''}${wide.matches||!pid?nav():''}</div>`
+ if($('.directory'))$('.directory').scrollTop=y
+ if(!reset&&$('.wishpane')){$('.wishpane').scrollTop=r;$('.categories').scrollLeft=x}
+ if(reset)window.scrollTo(0,!wide.matches&&!pid?homeScroll:0)
+}
+function navigate(id=''){
+ const previous=pid
+ if(!wide.matches&&!pid)homeScroll=window.scrollY
+ const source=previous&&!wide.matches?$('.picture .avatar'):$(`.stack [data-act=person][data-id="${id}"] .avatar`,app)
+ const before=source?.getBoundingClientRect()
+ closeSheet();pid=id;resetFilter();render(true)
+ const pane=pid?$('.wishpane'):$('.directory')
+ const dest=pid?$('.picture .avatar'):$(`.stack [data-act=person][data-id="${previous}"] .avatar`,app)
+ const to=dest?.getBoundingClientRect()
+ const offset=wide.matches?14:pid?48:-32
+ animate(pane,[{opacity:.3,transform:`translate3d(${offset}px,0,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],380)
+ if(!wide.matches&&before&&before.top>=0&&before.bottom<=window.innerHeight&&!preferLess.matches){
+  if(!dest)return
+  if(to.bottom>innerHeight||to.top<0)return
+  const ghost=dest.cloneNode(true)
+  Object.assign(ghost.style,{position:'fixed',zIndex:3,pointerEvents:'none',left:to.left+'px',top:to.top+'px',width:to.width+'px',height:to.height+'px',transformOrigin:'top left'})
+  ghost.setAttribute('aria-hidden','true')
+  ghost.classList.add('movingPhoto')
+  ghost.style.color=getComputedStyle(dest).color
+  document.body.append(ghost);dest.style.visibility='hidden'
+  const f=animate(ghost,[{transform:`translate3d(${before.left-to.left}px,${before.top-to.top}px,0) scale(${before.width/to.width})`},{transform:'none'}],380)
+  const finish=()=>{ghost.remove();dest.style.visibility=''}
+  if(f)f.onfinish=f.oncancel=finish;else finish()
+ }
+}
+function selectDay(day,drag=0){
+ if(!validDate(day)||day<'1901-01-01'||day>'9998-12-31')return
+ const before=selected,step=Math.sign(daysApart(monday(selected),monday(day)))
+ selected=day
+ const old=$('.weekview')
+ if(!old)return
+ const prevX=$('.lit',old)?.getBoundingClientRect().left
+ old.outerHTML=calendar()
+ const track=$('.track')
+ if(step){
+  const n=track.clientWidth*step+drag
+  animate(track,[{transform:`translate3d(calc(-100% + ${n}px),0,0)`},{transform:'translate3d(-100%,0,0)'}],365)
+ }else if(before!==selected){
+  const now=$('.lit')
+  animate($('.selection',now),[{transform:`translateX(${prevX-now.getBoundingClientRect().left}px)`,opacity:.65},{transform:'translateX(0)',opacity:1}],265)
+ }
+ if(before.slice(0,7)!==selected.slice(0,7))animate($('.month'),[{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}])
+ animate($('.agenda'),[{opacity:.25,transform:'translateY(5px)'},{opacity:1,transform:'none'}],285)
+}
+let gesture=null,ignoreTap=0
+app.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||e.button!==0||!e.target.closest('.viewport'))return
+ ignoreTap=0
+ gesture={x:e.clientX,y:e.clientY,id:e.pointerId,track:$('.track'),t:performance.now(),dx:0,captured:false}
+})
+window.addEventListener('pointermove',e=>{
+ const g=gesture
+ if(!g||e.pointerId!==g.id)return
+ const x=e.clientX-g.x,y=e.clientY-g.y
+ if(!g.captured){
+  if(Math.abs(y)>8&&Math.abs(y)>Math.abs(x)){gesture=null;return}
+  if(Math.abs(x)<8)return
+  g.captured=true
+  g.track.setPointerCapture?.(g.id)
+ }
+ const w=g.track.clientWidth
+ g.dx=Math.max(-w,Math.min(x,w))
+ if(!preferLess.matches)g.track.style.transform=`translate3d(calc(-100% + ${g.dx}px),0,0)`
+})
+function endDrag(e){
+ const g=gesture
+ if(!g||g.id!==e.pointerId)return
+ gesture=null
+ if(!g.captured)return
+ ignoreTap=performance.now()+240
+ const move=Math.abs(g.dx),target=shiftDay(selected,g.dx<0?7:-7)
+ if(e.type==='pointerup'&&(move>g.track.clientWidth*.19||move>28&&performance.now()-g.t<290)&&validDate(target)&&target>='1901-01-01'&&target<='9998-12-31')selectDay(target,g.dx)
+ else{
+  const start=g.track.style.transform
+  g.track.style.transform=''
+  if(start)animate(g.track,[{transform:start},{transform:'translate3d(-100%,0,0)'}])
+ }
+}
+window.addEventListener('pointercancel',endDrag)
+window.addEventListener('pointerup',endDrag)
+function rollover(){
+ const day=today()
+ if(currentDay===day)return false
+ if(selected===currentDay)selected=day
+ currentDay=day
+ return true
+}
+setInterval(()=>{if(state&&!document.hidden&&rollover()){render();updateDaily()}},30000)
+
+function changes(message,undo=false,reset=false){
+ closeSheet();render(reset);persist()
+ if(message)notify(message,undo||null)
+}
+function sheet(type,title,body,saveTitle='',back='',narrow=false){
+ if(layer.hidden)focusBefore=document.activeElement
+ const previous=modal
+ if(exitAnim){exitAnim.cancel();exitAnim=null}
+ toast.hidden=true;undoAction=null
+ modal=type
+ layer.hidden=false
+ app.inert=true
+ document.body.classList.add('present')
+ layer.innerHTML=`<div class="shade" data-act="dismiss"></div>
+ <section class="sheet ${narrow?'short':''}" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
+ <div class="handle"></div><header>${back?icon(back,'ChevronLeft','Back'):icon('close','X','Close')}<h2 id="modalHeading">${esc(title)}</h2>${saveTitle?action('submit',saveTitle,'done'):''}</header>
+ <form id="form" autocomplete="off" novalidate><div class="fields">${body}</div>${saveTitle?`<button class="primary" type="submit">${esc(saveTitle)}</button>`:''}</form></section>`
+ $('#form').onsubmit=e=>{e.preventDefault();submit()}
+ if(previous&&previous!==type){
+  const direction=back?1:-1
+  $('.sheet').style.animation='none'
+  $('.shade').style.animation='none'
+  animate($('.sheet'),[{opacity:.64,transform:`translate3d(${direction*28}px,0,0)`},{opacity:1,transform:'none'}],275)
+ }
+ $('.sheet header button').focus({preventScroll:true})
+}
+function closeSheet(){
+ if(layer.hidden)return
+ if(exitAnim){exitAnim.cancel();exitAnim=null}
+ pull=null;crop=null
+ layer.hidden=true;layer.innerHTML='';app.inert=false
+ document.body.classList.remove('present');modal='';draft=null;confirmAction=null
+ if(stale)queueMicrotask(syncWindow)
+ if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true})
+}
+// A pull on a sheet header dismisses read-only sheets. Forms close explicitly.
+let pull,exitAnim
+function dismissSheet(){
+ if(layer.hidden||exitAnim)return
+ const panel=$('.sheet')
+ if(!panel||preferLess.matches)return closeSheet()
+ const end=wide.matches?'translateY(12px) scale(.97)':'translateY(104%)'
+ exitAnim=animate(panel,[{transform:getComputedStyle(panel).transform,opacity:1},{transform:end,opacity:wide.matches?0:.85}],220,'cubic-bezier(.45,0,.7,.5)')
+ animate($('.shade'),[{opacity:1},{opacity:0}],220,'ease-in')
+ if(!exitAnim)return closeSheet()
+ exitAnim.onfinish=()=>{exitAnim=null;if(panel.isConnected)closeSheet()}
+}
+const hasEdits=()=>['gift','person','buy','rates','plan','filters','searchfilters','duplicate','move'].includes(modal)
+layer.addEventListener('pointerdown',e=>{
+ if(hasEdits()||wide.matches||!e.isPrimary||e.button!==0||e.target.closest('button')||!e.target.closest('.handle,header'))return
+ pull={id:e.pointerId,from:e.clientY,panel:$('.sheet'),t:performance.now(),dy:0}
+ pull.panel.setPointerCapture?.(pull.id)
+})
+layer.addEventListener('pointermove',e=>{
+ if(!pull||pull.id!==e.pointerId)return
+ pull.dy=Math.max(e.clientY-pull.from,0)
+ if(!preferLess.matches)pull.panel.style.transform=`translate3d(0,${pull.dy}px,0)`
+})
+function endPull(e){
+ if(!pull||pull.id!==e.pointerId)return
+ const {t,dy,panel}=pull;pull=null
+ if(e.type==='pointerup'&&(dy>95||dy>36&&performance.now()-t<280))return dismissSheet()
+ panel.style.transform=''
+ if(dy)animate(panel,[{transform:`translateY(${dy}px)`},{transform:'none'}])
+}
+layer.addEventListener('pointercancel',endPull)
+layer.addEventListener('pointerup',endPull)
+
+
+const row=(act,symbol,name,info='',id='',cl='')=>action(act,ic(symbol,21)+`<span>${esc(name)}${info?`<small>${esc(info)}</small>`:''}</span>`,'row '+cl,id)
+const label=(s,html)=>`<label class="field"><span>${s}</span>${html}</label>`
+const input=(name,value='',placeholder='',attrs='')=>`<input name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}" ${attrs}>`
+const select=(name,entries,value,aria='')=>`<select name="${name}" aria-label="${esc(aria||name)}">${entries.map(o=>{const [key,label]=Array.isArray(o)?o:[o,o];return `<option value="${esc(key)}" ${key===value?'selected':''}>${esc(label)}</option>`}).join('')}</select>`
+const toggle=(name,title,yes,ico='')=>`<label class="toggle">${ico?ic(ico,20):''}<span>${title}</span><input type="checkbox" name="${name}" ${yes?'checked':''}></label>`
+const personSelect=value=>select('person',state.people.map(p=>[p.id,p.name]),value,'Person')
+const chooseCurrency=(name,value)=>select(name,currencies,value,'Currency')
+const num=(name,n,ph='0.00')=>input(name,n,ph,'inputmode="decimal" maxlength="18"')
+const dateField=(name,value,max='')=>input(name,value,'',`type="date" ${max?'max="'+max+'"':''}`)
+const val=(name,b=$('#form'))=>b.querySelector('[name="'+name+'"]').value.trim()
+const on=name=>$('#form [name="'+name+'"]').checked
+function confirmIt(title,description,button,fn){
+ confirmAction=fn
+ sheet('confirm',title,`<p class="explain">${esc(description)}</p>${action('accept',esc(button),'danger')+action('close','Cancel','secondary')}`,'','',true)
+}
+function problem(msg,el){
+ notify(msg)
+ if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center',behavior:'smooth'})}
+ return false
+}
+function requireOK(ok,msg,name){
+ if(!ok){problem(msg,typeof name==='string'?$('#form [name="'+name+'"]'):name);throw new Error('_form')}
+}
+
+
+function uploadBox(){
+ const x=draft.photo
+ return `<div class="upload round"><button type="button" class="uploadbtn" data-act="upload" aria-label="Choose photo">${x?`<img src="${img(x)}" alt="">`:ic('Camera',28)}<i>${ic('Camera',15)}</i></button><div>${action('upload',x?'Change photo':'Upload photo','text')}${x?action('removephoto','Remove','text negative'):''}</div><input hidden type="file" id="photoFile" accept="image/*"></div>`
+}
+let reading=false,crop=null
+async function readPhoto(file){
+ if(!file||!draft||modal!=='person'||reading)return
+ const ref=draft,src=URL.createObjectURL(file)
+ reading=true
+ try{
+  const photo=new Image()
+  photo.src=src;await photo.decode()
+  const w=photo.naturalWidth,h=photo.naturalHeight,s=Math.min(w,h)
+  if(!s)throw Error()
+  const c=document.createElement('canvas');c.width=c.height=Math.min(560,s)
+  const ctx=c.getContext('2d')
+  if(ref!==draft)return
+  const box=$('.upload')
+  box.innerHTML=`<div class="framing"><div class="preview circle"></div>
+  <div class="framingtools"><span>Drag to position</span><input aria-label="Zoom" type="range" min="1" max="4" step="0.025" value="1">
+  <div>${action('cancelcrop','Cancel','text')}${action('applycrop','Use photo','text')}</div></div></div>`
+  $('.preview',box).append(c)
+  let cx=w/2,cy=h/2,last=null
+  const zoom=$('input',box)
+  function paint(){
+   const size=s/Number(zoom.value)
+   cx=Math.min(w-size/2,Math.max(size/2,cx));cy=Math.min(h-size/2,Math.max(size/2,cy))
+   ctx.fillStyle='#24282e';ctx.fillRect(0,0,c.width,c.height)
+   ctx.imageSmoothingQuality='high'
+   ctx.drawImage(photo,cx-size/2,cy-size/2,size,size,0,0,c.width,c.height)
+  }
+  c.onpointerdown=e=>{last=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)}
+  c.onpointermove=e=>{
+   if(!last||!c.hasPointerCapture(e.pointerId))return
+   const scale=s/Number(zoom.value)/c.clientWidth
+   cx-=(e.clientX-last[0])*scale;cy-=(e.clientY-last[1])*scale
+   last=[e.clientX,e.clientY];paint()
+  }
+  c.onlostpointercapture=()=>{last=null};zoom.oninput=paint
+  paint();crop=()=>{ref.photo=c.toDataURL('image/jpeg',.86)}
+  box.scrollIntoView({block:'nearest'})
+ }catch{notify('Choose a photo your browser can open, such as a JPEG.')}
+ finally{reading=false;URL.revokeObjectURL(src)}
+}
+function monthDay(s,key){
+ const [mm,dd]=(s||'-').split('-')
+ const months=Array.from({length:12},(_,i)=>[pad(i+1),new Date(2000,i,1).toLocaleString('en',{month:'short'})])
+ return `<div class="pair">${select(key+'Month',[['','Month'],...months],mm,'Month')+select(key+'Day',[['','Day'],...Array.from({length:31},(_,i)=>pad(i+1))],dd,'Day')}</div>`
+}
+function getDay(key,el,optional=false){
+ const m=val(key+'Month',el),d=val(key+'Day',el)
+ if(optional&&!m&&!d)return ''
+ requireOK(m&&d&&validDate('2000-'+m+'-'+d),'Choose a valid month and day.',el.querySelector('select'))
+ return m+'-'+d
+}
+function eventFields(e={}){
+ return `<div class="entry"><div class="inline">${input('eventName',e.name,'Occasion','maxlength="100" aria-label="Occasion name"')}${icon('removeentry','X','Remove date')}</div>${monthDay(e.day,'event')}</div>`
+}
+function editPerson(id){
+ const p=draft=id?clone(findP(id)):person(state.people.length%6)
+ const stack=state.people.filter(x=>x.id!=='me')
+ sheet('person',id?'Edit profile':'New person',`
+ ${uploadBox()}
+ ${label('Name',input('name',p.name,'Name','maxlength="75"'))}
+ <div class="feature"><h3>Card color</h3>${state.prefs.gradients?'':'<p class="hint">Card gradients are off in Settings. Your color will be saved.</p>'}<div class="choices">${scenes.map((n,i)=>`<label class="choice" style="${theme(i,true)}"><input type="radio" name="scene" value="${i}" ${i===p.scene?'checked':''}><span>${n}</span>${ic('Check',16)}</label>`).join('')}</div></div>
+ ${label('Date of birth',dateField('birth',p.birth,today()))}
+ <div class="field"><span>Name day</span>${monthDay(p.nameday,'name')}</div>
+ <div class="group">${toggle('mom','Mother’s Day',p.mom,'Heart')+toggle('dad','Father’s Day',p.dad,'Heart')}</div>
+ <div class="feature"><h3>Other important dates</h3><div id="events">${p.events.map(eventFields).join('')}</div>${action('addevent',ic('Plus',19)+'Add date','text')}</div>
+ ${id&&id!=='me'&&stack.length>1?label('Position after my card',select('position',stack.map((x,i)=>[x.id,String(i+1)]),id)):''}
+ ${id&&id!=='me'?action('deleteperson',ic('Trash2',18)+'Remove person','text negative',id):''}
+ `,'Save')
+}
+function savePerson(){
+ const name=val('name'),birth=val('birth')
+ requireOK(name,'Enter a name.','name')
+ requireOK(!birth||validDate(birth)&&birth<=today(),'Check the date of birth.','birth')
+ const events=$$('#events .entry').map(el=>{
+  const name=val('eventName',el)
+  requireOK(name,'Give this date a name.',el.querySelector('input'))
+  return {name,day:getDay('event',el)}
+ })
+ const p={...draft,name,birth,nameday:getDay('name',$('#form'),true),scene:Number($('[name=scene]:checked').value),events,mom:on('mom'),dad:on('dad'),sample:false}
+ const i=state.people.findIndex(o=>o.id===p.id)
+ if(i===-1)state.people.push(p)
+ else{
+  const dest=$('[name=position]')?state.people.findIndex(x=>x.id===val('position')):i
+  state.people.splice(i,1);state.people.splice(dest,0,p)
+ }
+ changes(i===-1?'Person added':'Profile saved')
+ if(i===-1)requestAnimationFrame(()=>$('.person:last-child')?.scrollIntoView({block:'nearest'}))
+}
+function linkFields(link={}){
+ return `<div class="entry"><div class="inline">${input('url',link.url,'Paste a link','inputmode="url" aria-label="Website" autocapitalize="off" spellcheck="false" maxlength="4000"')}${icon('removeentry','X','Remove link')}</div>${input('label',link.label,'Link name (optional)','maxlength="100" aria-label="Link name"')}</div>`
+}
+function editGift(id,owner,when){
+ const g=draft=id?clone(findG(id)):gift(owner||'me')
+ if(when)g[when]=selected
+ sheet('gift',id?'Edit wish':'New wish',`
+ ${label('Wish',input('title',g.title,'What would you like?','maxlength="140"'))}
+ <div class="pair">${label('For',personSelect(g.person))+label('Category',select('category',cats,g.category))}</div>
+ <div class="feature">
+ ${label('Price',select('kind',Object.entries(prices),g.kind))}
+ <div id="pricebox"><div class="amounts"><div>${num('low',g.low,'Amount')}</div><div id="maxprice">${num('high',g.high,'Maximum')}</div>${chooseCurrency('currency',g.currency)}</div><div id="equiv"></div></div>
+ </div>
+ ${toggle('star','Priority',g.star,'Star')}
+ ${planFields(g,true)}
+ <div class="feature"><h3>Links</h3><div id="links">${(g.links.length?g.links:[{}]).map(linkFields).join('')}</div>${action('addlink',ic('Plus',18)+'Add link','text')}</div>
+ ${label('Note',`<textarea name="note" rows="3" maxlength="10000" placeholder="Why this one?">${esc(g.note)}</textarea>`)}
+ <div class="pair">${label('Occasion',select('occasion',occasions,g.occasion))+label('Date added',dateField('added',g.added))}</div>
+ ${id?action('deletegift',ic('Trash2',18)+'Delete wish','text negative',id):''}
+ `,'Save')
+ priceFields()
+}
+function priceFields(){
+ if(modal!=='gift')return
+ const kind=val('kind'),currency=val('currency'),low=amount(val('low')),high=amount(val('high'))
+ $('#pricebox').hidden=!numeric(kind);$('#maxprice').hidden=kind!=='range'
+ $('[name=low]').placeholder=kind==='range'?'Minimum':'Amount'
+ const ok=Number.isFinite(low)&&(kind!=='range'||Number.isFinite(high))
+ $('#equiv').innerHTML=currency==='EUR'?'':action('update',ic('RefreshCw',15)+(ok?price({kind,currency,low,high},state.prefs.rates).eur:'Update rates'),'text')
+}
+function saveGift(){
+ const title=val('title'),kind=val('kind'),currency=val('currency'),added=val('added')
+ requireOK(title,'Enter a wish.','title')
+ const low=numeric(kind)?amount(val('low')):null,high=kind==='range'?amount(val('high')):null
+ requireOK(!numeric(kind)||Number.isFinite(low),'Enter a valid amount.','low')
+ requireOK(kind!=='range'||Number.isFinite(high)&&high>=low,'Check the maximum amount.','high')
+ requireOK(validDate(added),'Enter a date.','added')
+ const links=[]
+ for(const el of $$('#links .entry')){
+  const raw=val('url',el),label=val('label',el)
+  if(!raw&&!label)continue
+  const url=urlOf(raw)
+  requireOK(url,'Use a complete website address.',el.querySelector('input'))
+  links.push({url,label})
+ }
+ const g={...draft,...readPlan(),title,person:val('person'),category:val('category'),kind,currency,low,high,added,star:on('star'),occasion:val('occasion'),note:val('note'),links,sample:false}
+ if(!g.bought)g.paidCurrency=currency
+ const idx=state.gifts.findIndex(x=>x.id===g.id)
+ if(idx===-1){state.gifts.unshift(g);resetFilter();if(pid)pid=g.person}
+ else state.gifts[idx]=g
+ changes(idx===-1?'Wish added':'Wish saved',false,idx===-1)
+}
+function detail(id){
+ const g=findG(id),p=findP(g.person)
+ sheet('detail','Wish details',`<div class="summary" style="${theme(p.scene)}">${categoryBadge(g)}<div><span>${esc(p.name)} · ${esc(g.category)}</span><h2>${esc(g.title)}</h2>${money(g)}</div></div>
+ ${links(g)}
+ ${g.note?`<p class="note">${esc(g.note)}</p>`:''}
+ <div class="facts"><div>Added<b>${dayLabel(g.added,true)}</b></div><div>Occasion<b>${esc(g.occasion)}</b></div>${g.bought?`<div>Bought<b>${dayLabel(g.bought,true)}</b></div><div>Original price<b>${esc(price(g,state.prefs.rates,false).label)}</b></div>`:''}</div>
+ <div class="group">${row('plan','CalendarClock','Plan dates',planInfo(g),id)}</div>
+ ${action('buy',ic('ShoppingBag',19)+(g.bought?'Purchase details':'Mark as bought'),'primary',id)}
+ <div class="group">${row('editgift','Pencil','Edit wish','',id)+row('star','Star',g.star?'Remove priority':'Make priority','',id)+row('move','ArrowRightLeft','Move to someone else','',id)+row('duplicate','Copy','Duplicate','',id)+row('deletegift','Trash2','Delete wish','',id,'negative')}</div>`)
+ draft=g
+}
+function transfer(id,copy){
+ const g=draft=findG(id)
+ sheet(copy?'duplicate':'move',copy?'Duplicate':'Move wish',`<h3>${esc(g.title)}</h3>${label('For',personSelect(g.person))}`,copy?'Copy':'Move')
+}
+function buy(id){
+ const g=draft=findG(id)
+ sheet('buy',g.bought?'Purchase':'Mark as bought',`<h3>${esc(g.title)}</h3>
+ ${label('Purchased on',dateField('bought',g.bought||today(),today()))}
+ <div class="field"><span>Actual price (optional)</span><div class="amounts">${num('paid',g.paid)+chooseCurrency('paidCurrency',g.paidCurrency)}</div></div>
+ <p class="hint">Original price · ${esc(price(g,state.prefs.rates,false).label)}</p>
+ ${g.bought?action('unbuy','Return to wishlist','text',id):''}`,'Save')
+}
+function filters(global=false){
+ const current=global?globalFilter:filter
+ sheet(global?'searchfilters':'filters','Filter & sort',`
+ ${global?label('Category',select('category',[['','All categories'],...cats],current.cat)):''}
+ ${label('Sort by',select('order',[['new','Newest first'],['old','Oldest first'],['low','Lowest price'],['high','Highest price'],['priority','Priority first']],current.order))}
+ <div class="pair">${label('Min. EUR',num('min',current.min,'Any'))+label('Max. EUR',num('max',current.max,'Any'))}</div>
+ <div class="pair">${label('Added from',dateField('from',current.from))+label('Added until',dateField('to',current.to))}</div>
+ ${toggle('priority','Priority only',current.priority,'Star')}
+ ${action('clear','Reset filters','text')}`,'Apply',global?'returnsearch':'')
+}
+function planButton(g){
+ const plans=plansFor(g)
+ const content=plans.length?plans.map(x=>{
+  const date=dayLabel(x.date,Math.abs(daysApart(currentDay,x.date))>180)
+  return `<span>${ic(planIcons[x.key],15)}${date}</span>`
+ }).join(''):ic('CalendarClock',15)+'Plan dates'
+ return action('plan',content,'planlink',g.id,'Plan dates for '+g.title+(plans.length?'. '+planInfo(g):''))
+}
+function planInfo(g){
+ const plans=plansFor(g)
+ return plans.length?plans.map(x=>planLabels[x.key]+' '+shortDay(x.date)).join(' · '):''
+}
+function planFields(g,compact=false){
+ const keys=g.bought?['giveOn']:planKeys
+ const items=keys.map(k=>`<div class="datecontrol"><label>${ic(planIcons[k],18)}<span>${planLabels[k]}</span>${dateField(k,g[k])}</label>${icon('unset','X','Clear '+planLabels[k].toLowerCase()+' date',k,'unset',16)}</div>`).join('')
+ const group=`<div class="group planned">${items}</div><p class="hint">Plans appear under the calendar on the selected dates. Reminders stay in the app.</p>`
+ if(compact)return `<details class="fold" ${plansFor(g).length?'open':''}><summary>${ic('CalendarClock',19)}Plan dates ${ic('ChevronDown',16)}</summary>${group}</details>`
+ return group
+}
+function readPlan(){
+ const plan={}
+ for(const k of planKeys){
+  if(!$('input[name="'+k+'"]',layer))continue
+  const d=val(k)
+  requireOK(!d||validDate(d),'Check the date.',k);plan[k]=d
+ }
+ return plan
+}
+function planSheet(id,when=''){
+ const saved=findG(id),g=draft=clone(saved)
+ if(when)g[when]=selected
+ sheet('plan','Plan dates',`<div class="planheading">${categoryBadge(g)}<div><span>${esc(findP(g.person).name)}</span><h3>${esc(g.title)}</h3></div></div>
+ ${planFields(g)}${when&&saved[when]&&saved[when]!==selected?`<p class="hint">Saving will move “${planLabels[when]}” from ${dayLabel(saved[when],true)} to ${dayLabel(selected,true)}.</p>`:''}`,'Save',when?'schedule':'')
+}
+function savePlan(){
+ const g=findG(draft.id),prior=clone(g)
+ Object.assign(g,readPlan(),{sample:false})
+ changes('Plan saved',()=>{Object.assign(findG(prior.id),prior);changes('Plan restored')})
+}
+function markDone(g,k){
+ const prior=clone(g)
+ g[k]='';g.sample=false
+ changes(k==='remindOn'?'Reviewed':'Given',()=>{Object.assign(findG(prior.id),prior);changes('Plan restored')})
+}
+let planType='remindOn'
+function scheduleDay(){
+ sheet('schedule',dayLabel(selected,true),`<div class="switches planswitch">${planKeys.map(k=>action('plantype',ic(planIcons[k],17)+planLabels[k],planType===k?'active':'',k)).join('')}</div>
+ <div class="group">${row('schedulednew','Plus','New wish')}</div>
+ <div class="searchbar">${ic('Search',18)}${input('pickplan','','Search existing wishes','type="search" aria-label="Find a wish"')}</div>
+ <div id="picks"></div>`)
+ showPicks()
+}
+function showPicks(){
+ const list=selectGifts(state,{q:val('pickplan'),status:planType==='giveOn'?'all':'open'})
+ $('#picks').innerHTML=list.length?`<div class="group">${list.map(g=>row('scheduleditem',symbols[cats.indexOf(g.category)],g.title,findP(g.person).name+(g.bought?' · Bought':'')+(g[planType]?' · '+shortDay(g[planType]):''),g.id)).join('')}</div>`:'<p class="hint">No matching wishes</p>'
+}
+let scope='all',globalFilter={...blank(),cat:''}
+function search(focus=true){
+ sheet('search',scope==='star'?'Priorities':scope==='bought'?'Bought':'Search',`<div class="searchtools"><div class="searchbar">${ic('Search',20)}${input('search',query,'People, gifts, notes or links','type="search" aria-label="Search people and gifts"')}</div>${icon('searchfilters','SlidersHorizontal','Filter all wishes','',filtered(globalFilter)?'tinted':'',20)}</div><div id="results"></div>`)
+ results()
+ if(focus&&scope==='all')$('[name=search]').focus()
+}
+function results(){
+ const q=fold(query)
+ const people=scope==='all'&&!filtered(globalFilter)?state.people.filter(p=>fold(p.name).includes(q)):[]
+ const list=selectGifts(state,{q,status:scope,...globalFilter})
+ $('#results').innerHTML=`<div class="switches scopes">${[['all','All'],['star','Priority'],['bought','Bought']].map(([v,n])=>action('scope',n,scope===v?'active':'',v)).join('')}</div>
+ ${people.length?`<div class="resultspeople">${people.map(p=>action('person',face(p)+`<span>${esc(p.name)}</span>`,'mini',p.id)).join('')}</div>`:''}
+ <div class="group">${list.map(g=>row('detail',g.bought?'ShoppingBag':g.star?'Star':symbols[cats.indexOf(g.category)],g.title,findP(g.person).name+' · '+price(g,state.prefs.rates).label+(g.bought?' · Bought':''),g.id)).join('')}</div>${!list.length&&!people.length?'<p class="hint">No results</p>':''}`
+}
+
+function settings(){
+ const s=state.prefs
+ sheet('settings','Settings',`
+ <div class="group">${row('rates','Euro','Exchange rates',s.updated?s.source+' · '+dayLabel(s.asOf,true):'EUR · USD · THB · AED')}
+ ${toggle('gradients','Card gradients',s.gradients,'Palette')}
+ ${toggle('onLeave','Hide when I leave',s.onLeave,'EyeOff')}</div>
+ <div class="feature"><h3>Backup & restore</h3>
+ <div class="group">${row('json','Database','Export JSON','Full backup with profile photos, links and settings')+row('csv','FileSpreadsheet','Export CSV','Profiles, dates and gifts without photos or settings')+row('import','Import','Import JSON or CSV','Review before replacing your lists')}</div>
+ </div>
+ <div class="offline">${ic(offline?'CloudCheck':'CloudOff',21)}<div><b>${offline?'Ready offline':'Offline copy not ready'}</b><p>${storeType==='memory'?'Device storage unavailable. Export before closing.':'Saved in this browser on this device. Export a backup before switching devices or clearing data.'}</p></div></div>
+ <p class="hint">On iPhone, open in Safari and choose Share → Add to Home Screen. Open the installed app online once.</p>`)
+}
+function rateSettings(){
+ const s=state.prefs
+ sheet('rates','Exchange rates',`<p class="ratebase">1 EUR</p><div class="group rates">${currencies.slice(1).map(c=>`<label class="inline"><b>${c}</b>${input(c,s.rates[c]??'','Enter rate','inputmode="decimal" maxlength="20"')}</label>`).join('')}</div>
+ <p class="hint">${s.updated?esc(s.source)+' · '+dayLabel(s.asOf,true)+'<br>Last updated '+esc(new Date(s.updated).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})):'Update online or enter units per euro.'}</p>
+ ${action('update',ic('RefreshCw',19)+(busy?'Updating…':'Update rates'),'secondary')}
+ ${toggle('auto','Update daily on open',s.auto)}
+ <p class="hint">Saving manual rates pauses daily updates. Your last saved rates remain available offline.</p>`,'Save','settings')
+}
+let revision=0,lastAttempt=0
+async function updateRates(manual=false){
+ if(busy){if(manual)notify('Updating rates…');return}
+ if(!navigator.onLine){if(manual)notify('Offline. Your saved rates are unchanged.');return}
+ busy=true;lastAttempt=Date.now()
+ const rev=revision
+ document.body.classList.add('updating')
+ try{
+  for(const [name,url] of [['Frankfurter','https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD,THB,AED'],['Currency API','https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/eur.min.json'],['Currency API','https://latest.currency-api.pages.dev/v1/currencies/eur.min.json']]){
+   const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),5500)
+   let rates
+   try{
+    const res=await fetch(url,{credentials:'omit',cache:'no-store',signal:ac.signal})
+    if(!res.ok)continue
+    rates=parseRates(await res.json(),name)
+   }catch{continue}finally{clearTimeout(timer)}
+   if(rev!==revision)return
+   if(!manual&&modal==='rates'&&currencies.slice(1).some(c=>val(c)!==String(state.prefs.rates[c]??'')))return
+   if(state.prefs.asOf&&state.prefs.source!=='Manual'&&state.prefs.asOf>rates.asOf)continue
+   const auto=modal==='rates'?on('auto'):state.prefs.auto
+   Object.assign(state.prefs,rates,{auto})
+   persist();render()
+   if(modal==='rates'){
+    busy=false;rateSettings()
+   }else if(modal==='gift')priceFields()
+   else if(modal==='detail')detail(draft.id)
+   else if(modal==='search')results()
+   if(manual)notify('Rates updated')
+   return
+  }
+  if(manual)notify('Update failed. Saved rates kept. Enter rates in Settings.',null,5200)
+ }finally{busy=false;document.body.classList.remove('updating')}
+}
+function updateDaily(){
+ const p=state.prefs
+ if(p.auto&&(!p.updated||ymd(new Date(p.updated))!==today())&&Date.now()-lastAttempt>60000)updateRates()
+}
+function saveRates(){
+ const rates={}
+ currencies.slice(1).forEach(c=>{
+  const v=val(c)
+  if(v){rates[c]=Number(v.replace(',','.'));requireOK(rateValid(rates[c]),'Use a positive rate.',c)}
+ })
+ const s=state.prefs
+ const changed=currencies.slice(1).some(c=>s.rates[c]!==rates[c])
+ if(changed){
+  requireOK(Object.keys(rates).length,'Enter a rate.','USD')
+  revision++
+  Object.assign(s,{source:'Manual',updated:new Date().toISOString(),asOf:today(),rates,auto:false})
+ }else s.auto=on('auto')
+ changes(changed?'Manual rates saved':'Settings saved')
+}
+function download(ext){
+ const csv=ext==='csv',data=csv?csvOut(state):JSON.stringify(state,null,2)
+ const blob=new Blob([data],{type:csv?'text/csv;charset=utf-8':'application/json'})
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob);a.download='Wishes-'+today()+'.'+ext
+ document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+async function restore(file){
+ if(!file)return
+ try{
+  const raw=await file.text(),next=readBackup(raw,state.prefs),csv=!raw.replace(/^\ufeff/,'').trim().startsWith('{')
+  const description=`Replace the current list with ${next.people.length} profiles and ${next.gifts.length} gifts? ${csv?'CSV keeps your settings and matching photos on this device.':'This backup includes saved photos and settings.'}`
+  if(csv){
+   next.people.forEach(p=>p.photo=findP(p.id)?.photo||'')
+  }
+  confirmIt('Restore backup',description,'Restore',async()=>{
+   const before=state
+   try{
+    revision++;state=next;await save(true);navigate();notify('Backup restored',()=>{revision++;state=before;navigate();persist()})
+   }catch{state=before;closeSheet();stale=true;syncWindow();notify('Unable to save. Your previous list was kept.')}
+  })
+ }catch(e){notify(e instanceof SyntaxError||e instanceof TypeError?'Could not read this backup.':e.message,null,4800)}
+}
+function submit(){
+ try{
+  requireOK(!reading,'Wait for the photo to finish.')
+  crop?.()
+  if(modal==='person')savePerson()
+  else if(modal==='gift')saveGift()
+  else if(modal==='plan')savePlan()
+  else if(modal==='rates')saveRates()
+  else if(modal==='filters'||modal==='searchfilters'){
+   const f={order:val('order'),min:val('min'),max:val('max'),from:val('from'),to:val('to'),priority:on('priority')}
+   requireOK(!Number.isNaN(amount(f.min))&&!Number.isNaN(amount(f.max))&&(!f.min||!f.max||amount(f.min)<=amount(f.max)),'Check the price range.','min')
+   requireOK(!f.from||!f.to||f.from<=f.to,'Check the date range.','from')
+   if(modal==='searchfilters'){globalFilter={...f,cat:val('category')};return search(false)}
+   filter=f;closeSheet();render()
+  }else if(['move','duplicate'].includes(modal)){
+   const who=val('person'),dup=modal==='duplicate'
+   if(dup)state.gifts.unshift({...draft,id:uid(),sample:false,person:who,added:today(),bought:'',paid:null,remindOn:'',buyOn:'',giveOn:''})
+   else Object.assign(draft,{person:who,sample:false})
+   changes((dup?'Copied to ':'Moved to ')+findP(who).name)
+  }else if(modal==='buy'){
+   const id=draft.id,was=clone(draft),bought=val('bought'),paid=amount(val('paid'))
+   requireOK(validDate(bought)&&bought<=today(),'Check the purchase date.','bought')
+   requireOK(!Number.isNaN(paid),'Check the actual price.','paid')
+   Object.assign(draft,{bought,paid,paidCurrency:val('paidCurrency'),sample:false})
+   changes('Saved in Bought',()=>{Object.assign(findG(id),was);changes('Purchase undone')})
+  }else if(modal==='search')document.activeElement?.blur()
+ }catch(err){if(err.message!=='_form'){console.error(err);notify('Check the form and try again.')}}
+}
+function privacy(){
+ $$('.movingPhoto').forEach(el=>el.remove())
+ state.prefs.mask=!state.prefs.mask
+ toast.hidden=true;undoAction=null;query=''
+ closeSheet();render();persist()
+}
+function act(a,id,el){
+ if(!curtain.hidden&&a!=='reveal')return
+ if(state.prefs.mask&&!['privacy','reveal','home','weekprev','weeknext','today','daypick','person','close','dismiss','status','cat'].includes(a)){notify('Tap the eye to show private details.');return}
+ if(exitAnim)return
+ const g=id&&findG(id)
+ switch(a){
+  case 'reveal':curtain.hidden=true;app.inert=!layer.hidden;layer.inert=false;return
+  case 'privacy':return privacy()
+  case 'close':return dismissSheet()
+  case 'dismiss':if(!hasEdits())dismissSheet();return
+  case 'submit':return submit()
+  case 'accept':{const f=confirmAction;confirmAction=null;return f?.()}
+  case 'undo':{toast.hidden=true;const u=undoAction;undoAction=null;return u?.()}
+  case 'home':return navigate()
+  case 'person':return navigate(id)
+  case 'daypick':if(performance.now()>ignoreTap)selectDay(id);return
+  case 'today':return selectDay(today())
+  case 'weekprev':return selectDay(shiftDay(selected,-7))
+  case 'weeknext':return selectDay(shiftDay(selected,7))
+  case 'plan':return planSheet(id)
+  case 'reviewed':return markDone(g,'remindOn')
+  case 'given':return markDone(g,'giveOn')
+  case 'unset':$('[name="'+id+'"]',layer).value='';return
+  case 'schedule':return scheduleDay()
+  case 'plantype':planType=id;$$('.planswitch button',layer).forEach(b=>b.classList.toggle('active',b.dataset.id===id));return showPicks()
+  case 'scheduleditem':return planSheet(id,planType)
+  case 'schedulednew':return editGift('',pid||'me',planType)
+  case 'add':return sheet('add','Add',`<div class="group">${row('newgift','Gift','New wish','',pid||'me')+row('newperson','UserRoundPlus','New person')+row('schedule','CalendarPlus','Schedule for '+dayLabel(selected,true))}</div>`,'','',true)
+  case 'newperson':return editPerson('')
+  case 'editperson':return editPerson(id)
+  case 'deleteperson':return confirmIt('Remove person','Remove this person and all their gifts?','Remove',()=>{
+   const old=clone(state);state.people=state.people.filter(p=>p.id!==id);state.gifts=state.gifts.filter(x=>x.person!==id)
+   if(pid===id)pid=''
+   changes('Person removed',()=>{state=old;changes('Restored')})
+  })
+  case 'cancelcrop':case 'applycrop':
+   if(a==='applycrop')crop?.()
+   crop=null;$('.upload').outerHTML=uploadBox();return
+  case 'upload':return $('#photoFile').click()
+  case 'removephoto':draft.photo='';$('.upload').outerHTML=uploadBox();return
+  case 'removeentry':el.closest('.entry').remove();return
+  case 'addevent':$('#events').insertAdjacentHTML('beforeend',eventFields());$('#events .entry:last-child input').focus();return
+  case 'addlink':$('#links').insertAdjacentHTML('beforeend',linkFields());$('#links .entry:last-child input').focus();return
+  case 'newgift':return editGift('',id)
+  case 'editgift':return editGift(id)
+  case 'detail':return detail(id)
+  case 'move':case 'duplicate':return transfer(id,a==='duplicate')
+  case 'buy':return buy(id)
+  case 'unbuy':Object.assign(g,{bought:'',paid:null,sample:false});return changes('Returned to wishlist')
+  case 'star':{
+   g.star=!g.star;g.sample=false
+   if(modal==='detail')detail(id)
+   render();persist()
+   const b=$$('[data-act=star]',app).find(x=>x.dataset.id===id)
+   if(!matchMedia('(prefers-reduced-motion: reduce)').matches)b?.animate?.([{transform:'scale(.7)'},{transform:'scale(1.24)'},{transform:'scale(1)'}],{duration:280})
+   return
+  }
+  case 'deletegift':return confirmIt('Delete wish','Remove this wish from your list?','Delete',()=>{
+   const idx=state.gifts.indexOf(g);state.gifts.splice(idx,1)
+   changes('Wish removed',()=>{state.gifts.splice(idx,0,g);changes('Wish restored')})
+  })
+  case 'status':status=id;category='';filter=blank();render();return
+  case 'filter':return filters()
+  case 'cat':category=id;render();return
+  case 'clear':if(modal==='searchfilters'){globalFilter={...blank(),cat:''};return search(false)}
+   filter=blank();category='';closeSheet();render();return
+  case 'searchfilters':return filters(true)
+  case 'returnsearch':return search(false)
+  case 'scope':scope=id;$('#modalHeading').textContent=scope==='star'?'Priorities':scope==='bought'?'Bought':'Search';return results()
+  case 'priorities':case 'search':globalFilter={...blank(),cat:''};scope=a==='search'?'all':'star';query='';return search()
+  case 'settings':return settings()
+  case 'rates':return rateSettings()
+  case 'update':return updateRates(true)
+  case 'json':case 'csv':return download(a)
+  case 'import':$('#importer').value='';return $('#importer').click()
+
+ }
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]')
+ if(b)act(b.dataset.act,b.dataset.id||'',b)
+})
+document.addEventListener('input',e=>{
+ if(e.target.name==='pickplan')showPicks()
+ if(e.target.name==='search'){query=e.target.value;results()}
+ if(modal==='gift'&&['kind','currency','low','high'].includes(e.target.name))priceFields()
+})
+document.addEventListener('change',e=>{
+ if(e.target.name==='jump'){selectDay(e.target.value);return}
+ if(e.target.name==='gradients'){state.prefs.gradients=e.target.checked;render();persist()}
+ if(e.target.id==='photoFile')readPhoto(e.target.files[0])
+ if(e.target.id==='importer')restore(e.target.files[0])
+ if(e.target.name==='onLeave'){state.prefs.onLeave=e.target.checked;persist()}
+ if(modal==='gift'&&['kind','currency'].includes(e.target.name))priceFields()
+})
+document.addEventListener('keydown',e=>{
+ if(!curtain.hidden)return
+ if(e.target.closest('.weekday')&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+  e.preventDefault()
+  const day=e.target.dataset.id
+  selectDay(e.key==='Home'?monday(day):e.key==='End'?shiftDay(monday(day),6):shiftDay(day,e.key==='ArrowRight'?1:-1))
+  $('.lit')?.focus({preventScroll:true});return
+ }
+ if(e.key==='Escape'){if(modal)dismissSheet();else if(pid&&!wide.matches)navigate()}
+ if(modal&&e.key==='Tab'){
+  const all=$$('button,input,textarea,select,a',layer).filter(x=>x.getClientRects().length&&!x.disabled)
+  if(e.shiftKey&&document.activeElement===all[0]){e.preventDefault();all.at(-1)?.focus()}
+  else if(!e.shiftKey&&document.activeElement===all.at(-1)){e.preventDefault();all[0]?.focus()}
+ }
+})
+function cover(){
+ if(!state?.prefs.onLeave||state.prefs.mask)return
+ toast.hidden=true
+ if(modal){
+  curtain.innerHTML=action('reveal',ic('EyeOff',30)+'Show my list','reveal')
+  curtain.hidden=false;layer.inert=app.inert=true
+ }else privacy()
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)cover()
+ else if(state){rollover();render();syncWindow();updateDaily()}
+})
+window.addEventListener('pagehide',cover)
+window.addEventListener('online',()=>{if(state)updateDaily()})
+wide.addEventListener('change',()=>{if(state)render()})
+async function start(){
+ let stored
+ try{
+  stored=await openDB();storeType='indexed'
+  if(!stored&&localStorage.getItem(dbkey))stored=JSON.parse(localStorage.getItem(dbkey))
+ }catch{
+  try{stored=JSON.parse(localStorage.getItem(dbkey)||'null');storeType='local'}catch{}
+ }
+ stamp=stored?._stamp||''
+ baseline=unpack(stored)
+ state=baseline?snapshot(baseline):firstRun()
+ if(!stored||storeType==='memory')await persist()
+ render(true)
+ updateDaily()
+ if('serviceWorker' in navigator){
+  try{
+   await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+   await navigator.serviceWorker.ready;offline=true
+   if(modal==='settings')settings()
+  }catch{offline=false}
+ }
+}
+start().catch(e=>{console.error(e);app.innerHTML='<div class="empty">Wishes could not start. Reload to try again.</div>'})
+
