@@ -1,4 +1,8 @@
-const VERSION='wishes-weekly-v2.0.1'
+const APP_VERSION='2.0.2'
+const VERSION='wishes-weekly-v'+APP_VERSION
+self.addEventListener('message',event=>{
+ if(event.data?.type==='wishes:version')event.ports[0]?.postMessage(APP_VERSION)
+})
 const root=new URL('./',self.location.href).href
 const PREFIX='wishes-'+root
 const CACHE=PREFIX+VERSION

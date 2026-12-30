@@ -112,8 +112,7 @@ h1 span{font:400 .78em -apple-system,BlinkMacSystemFont,Inter,sans-serif;color:v
 .upcoming span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .upcoming small{color:inherit;flex:none}
 .add-person{height:48px;color:var(--muted);width:100%}
-.dock{position:fixed;inset:auto 0 0;z-index:4;justify-content:center;gap:13px;padding:18px var(--pad) calc(12px + var(--safeB));background:linear-gradient(transparent,var(--bg) 57%);pointer-events:none}
-.dock>*{pointer-events:auto}
+.dock{position:relative;z-index:4;justify-content:center;gap:13px;padding:10px var(--pad) calc(12px + var(--safeB));background:var(--bg)}
 .navlinks{flex:auto;max-width:305px;justify-content:space-around;gap:2px;height:60px;padding:0 7px;background:#393d47c7;backdrop-filter:blur(28px) saturate(135%);-webkit-backdrop-filter:blur(28px) saturate(135%);box-shadow:inset 0 0 0 1px #ffffff14,inset 0 1px 0 #ffffff13,0 9px 22px #090a102c;border-radius:40px}
 .navlinks .icon{width:clamp(48px,15vw,61px);border-radius:25px}
 .find{flex:auto;justify-content:start;gap:10px;padding-left:13px;height:44px;border-radius:24px;color:#eaedf5;font-size:.95rem}
@@ -148,7 +147,7 @@ h1 span{font:400 .78em -apple-system,BlinkMacSystemFont,Inter,sans-serif;color:v
 .empty svg{margin:0 auto 15px}
 .empty h3{color:#fff;margin-bottom:8px}
 .private{align-items:center}
-.updating [data-act="update"] svg{animation:spin 1s linear infinite}
+.updating [data-act="update"] svg,[data-act="updateapp"][aria-busy] svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 
@@ -447,7 +446,20 @@ html::-webkit-scrollbar{display:none}
  .weekarrow{width:20px}
 }
 @media(max-width:819px){
- .profiletop{position:sticky;z-index:4;top:var(--safeT);background:var(--bg)}
- .profiletop:before{content:'';position:absolute;inset:calc(-1 * var(--safeT)) calc(-1 * var(--pad) - 6px) 0;z-index:-1;background:var(--bg)}
- .sectiontitle{top:calc(var(--safeT) + 51px)}
+ /* Only the content scrolls. The dock has a row of its own above the home indicator. */
+ html,body,#app{height:100%;overflow:hidden;overscroll-behavior:none}
+ #app{height:100dvh;height:var(--standalone-height,100dvh)}
+ .layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100%;min-height:0;overflow:hidden;isolation:isolate}
+ .pane{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+ .pane::-webkit-scrollbar{display:none}
+ .directory{grid-row:1;margin-top:var(--safeT);padding-top:10px;padding-bottom:3px}
+ .dock{grid-row:2}
+ .person{scroll-margin-bottom:3px}
+ .profile{position:absolute;inset:var(--safeT) 0 0;padding-top:0;z-index:6;background:var(--bg);touch-action:pan-y pinch-zoom}
+ .profile.draggingBack{will-change:transform;box-shadow:-8px 0 30px #0005;user-select:none;-webkit-user-select:none}
+ .profile.draggingBack *{pointer-events:none}
+ .returnShade{position:absolute;inset:0;z-index:5;pointer-events:none;background:#000;will-change:opacity}
+ .profiletop{position:sticky;z-index:4;top:0;margin-top:10px;background:var(--bg)}
+ .profiletop:before{content:'';position:absolute;inset:0 calc(-1 * var(--pad) - 6px);z-index:-1;background:var(--bg)}
+ .sectiontitle{top:51px}
 }

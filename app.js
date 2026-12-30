@@ -6,9 +6,21 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const img=x=>esc(x)
 const findP=id=>state.people.find(p=>p.id===id), findG=id=>state.gifts.find(g=>g.id===id)
 const wide=matchMedia('(min-width: 820px)')
+// In a full-screen portrait Home Screen app the screen stays the same size
+// while WebKit changes its visual viewport for the status bar or keyboard.
+function fitHomeScreen(){
+ const fullPhone=navigator.standalone===true&&!wide.matches&&screen.height>screen.width&&
+  Math.abs(document.documentElement.clientWidth-screen.width)<2
+ if(fullPhone)app.style.setProperty('--standalone-height',screen.height+'px')
+ else app.style.removeProperty('--standalone-height')
+}
+fitHomeScreen()
+window.addEventListener('pageshow',fitHomeScreen)
+window.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
+const appVersion='2.0.2'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -239,19 +251,36 @@ function wishlist(p){
  </section>`
 }
 function resetFilter(){status='open';category='';filter=blank()}
+let morePlans=false
+function positionList(section,y,expanded){
+ const details=$('.agenda details',section)
+ if(details)details.open=expanded
+ section.scrollTop=y
+}
 function render(reset=false){
- const x=$('.categories')?.scrollLeft||0,y=$('.directory')?.scrollTop||0,r=$('.wishpane')?.scrollTop||0
+ cancelEdge()
+ const directory=$('.directory')
+ const x=$('.categories')?.scrollLeft||0,r=$('.wishpane')?.scrollTop||0
+ const y=directory?.scrollTop??homeScroll,expanded=directory?!!$('.agenda details',directory)?.open:morePlans
  if(pid&&!findP(pid))pid=''
  if(wide.matches&&!pid)pid=state.people[1]?.id||'me'
  app.className=pid?'viewProfile':''
  app.innerHTML=`<div class="layout">${wide.matches||!pid?people():''}${pid?wishlist(findP(pid)):''}${wide.matches||!pid?nav():''}</div>`
- if($('.directory'))$('.directory').scrollTop=y
+ if($('.directory'))positionList($('.directory'),y,expanded)
  if(!reset&&$('.wishpane')){$('.wishpane').scrollTop=r;$('.categories').scrollLeft=x}
- if(reset)window.scrollTo(0,!wide.matches&&!pid?homeScroll:0)
 }
-function navigate(id=''){
+function navigate(id='',interactive=false){
  const previous=pid
- if(!wide.matches&&!pid)homeScroll=window.scrollY
+ if(!wide.matches&&!pid){
+  homeScroll=$('.directory')?.scrollTop||0
+  morePlans=!!$('.agenda details')?.open
+ }
+ if(!wide.matches&&id)rememberProfile(id)
+ if(!id&&previous&&history.state?.wishesView==='profile')history.back()
+ if(interactive){
+  pid='';resetFilter();render(true)
+  return
+ }
  const source=previous&&!wide.matches?$('.picture .avatar'):$(`.stack [data-act=person][data-id="${id}"] .avatar`,app)
  const before=source?.getBoundingClientRect()
  closeSheet();pid=id;resetFilter();render(true)
@@ -274,6 +303,98 @@ function navigate(id=''){
   if(f)f.onfinish=f.oncancel=finish;else finish()
  }
 }
+// WebKit may handle the very first pixels of a swipe itself. Keep that
+// navigation inside Wishes without putting a person's name or ID in the URL.
+let lastProfile='',edge=null,blockDragClick=false
+function rememberProfile(id){
+ lastProfile=id
+ if(history.state?.wishesView!=='profile'){
+  try{history.pushState({wishesView:'profile'},'')}catch{}
+ }
+}
+window.addEventListener('popstate',()=>{
+ if(wide.matches||!state)return
+ if(modal||!curtain.hidden){
+  if(pid)rememberProfile(pid)
+  return
+ }
+ if(history.state?.wishesView==='profile'){
+  if(!pid&&lastProfile&&findP(lastProfile))navigate(lastProfile)
+ }else if(pid)navigate()
+})
+function cancelEdge(){
+ const g=edge
+ if(!g)return
+ edge=null
+ g.motion?.cancel()
+ if(!g.shade)return
+ g.page.classList.remove('draggingBack')
+ g.page.style.removeProperty('transform')
+ g.shade.remove();g.list.remove();g.dock.remove()
+}
+function revealPeople(g){
+ const layout=g.page.parentElement
+ layout.insertAdjacentHTML('beforeend',people()+nav()+'<div class="returnShade" aria-hidden="true"></div>')
+ g.list=$('.directory',layout);g.dock=$('.dock',layout);g.shade=$('.returnShade',layout)
+ g.list.inert=g.dock.inert=true
+ positionList(g.list,homeScroll,morePlans)
+ g.page.classList.add('draggingBack')
+ if(g.page.hasPointerCapture?.(g.id)===false){
+  try{g.page.setPointerCapture(g.id)}catch{}
+ }
+}
+app.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary){cancelEdge();return}
+ if(edge?.motion)return
+ blockDragClick=false
+ if(wide.matches||!pid||modal||!curtain.hidden||e.button!==0||e.clientX>32)return
+ const page=e.target.closest('.profile')
+ if(!page||e.target.closest('.categories,input,textarea,select'))return
+ edge={page,id:e.pointerId,x:e.clientX,y:e.clientY,width:page.clientWidth,dx:0,time:e.timeStamp,speed:0}
+})
+window.addEventListener('pointermove',e=>{
+ const g=edge
+ if(!g||g.id!==e.pointerId||g.motion)return
+ const dx=e.clientX-g.x,dy=Math.abs(e.clientY-g.y)
+ if(!g.shade){
+  if(Math.max(Math.abs(dx),dy)<9)return
+  if(dx<dy*1.35||dx<0)return cancelEdge()
+  revealPeople(g)
+ }
+ const next=Math.max(0,Math.min(dx,g.width))
+ if(e.timeStamp>g.time)g.speed=(next-g.dx)/(e.timeStamp-g.time)
+ g.dx=next;g.time=e.timeStamp
+ g.page.style.transform='translate3d('+next+'px,0,0)'
+ g.shade.style.opacity=String(.28*(1-next/g.width))
+})
+function endEdge(e){
+ const g=edge
+ if(!g||g.id!==e.pointerId||g.motion)return
+ if(!g.shade)return cancelEdge()
+ blockDragClick=true
+ const flick=g.dx>=58&&g.speed>.55&&e.timeStamp-g.time<110
+ const done=e.type==='pointerup'&&(g.dx>=g.width*.4||flick)
+ const finish=()=>{
+  if(edge!==g)return
+  if(done)navigate('',true)
+  else cancelEdge()
+ }
+ const to=done?g.width:0
+ const duration=150+110*Math.abs(g.dx-to)/g.width
+ g.motion=animate(g.page,[{transform:g.page.style.transform},{transform:'translate3d('+to+'px,0,0)'}],duration)
+ if(!g.motion)return finish()
+ animate(g.shade,[{opacity:g.shade.style.opacity},{opacity:done?0:.28}],duration)
+ g.motion.onfinish=finish
+}
+window.addEventListener('pointerup',endEdge)
+window.addEventListener('pointercancel',endEdge)
+window.addEventListener('blur',cancelEdge)
+app.addEventListener('click',e=>{
+ if(blockDragClick&&e.detail){
+  blockDragClick=false
+  e.preventDefault();e.stopPropagation()
+ }
+},true)
 function selectDay(day,drag=0){
  if(!validDate(day)||day<'1901-01-01'||day>'9998-12-31')return
  const before=selected,step=Math.sign(daysApart(monday(selected),monday(day)))
@@ -343,6 +464,7 @@ function changes(message,undo=false,reset=false){
  if(message)notify(message,undo||null)
 }
 function sheet(type,title,body,saveTitle='',back='',narrow=false){
+ cancelEdge()
  if(layer.hidden)focusBefore=document.activeElement
  const previous=modal
  if(exitAnim){exitAnim.cancel();exitAnim=null}
@@ -680,12 +802,77 @@ function results(){
  <div class="group">${list.map(g=>row('detail',g.bought?'ShoppingBag':g.star?'Star':symbols[cats.indexOf(g.category)],g.title,findP(g.person).name+' · '+price(g,state.prefs.rates).label+(g.bought?' · Bought':''),g.id)).join('')}</div>${!list.length&&!people.length?'<p class="hint">No results</p>':''}`
 }
 
+let registration,checkingApp=false
+function registerApp(){
+ return navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+}
+function installedVersion(worker){
+ return new Promise((resolve,reject)=>{
+  if(!worker)return reject(Error('No app worker'))
+  const {port1,port2}=new MessageChannel()
+  const timer=setTimeout(()=>finish(),25000)
+  let sent=false
+  function finish(version){
+   clearTimeout(timer)
+   worker.removeEventListener('statechange',check)
+   port1.close()
+   if(typeof version==='string'&&version)resolve(version)
+   else reject(Error('Could not confirm app version'))
+  }
+  function check(){
+   if(worker.state==='redundant')return finish()
+   if(worker.state!=='activated'||sent)return
+   sent=true
+   port1.onmessage=e=>finish(e.data)
+   worker.postMessage({type:'wishes:version'},[port2])
+  }
+  worker.addEventListener('statechange',check)
+  check()
+ })
+}
+async function updateApp(button){
+ if(checkingApp)return
+ if(!navigator.onLine)return notify('You’re offline. Connect to check for updates.')
+ if(!('serviceWorker' in navigator))return notify('App updates require a secure connection in Safari or another supported browser.')
+ if(storeType==='memory')return notify('Export a backup before updating. Device storage is unavailable.')
+ const caption=$('small',button)
+ checkingApp=true
+ button.disabled=true
+ button.setAttribute('aria-busy','true')
+ caption.textContent='Checking for updates…'
+ try{
+  registration??=await registerApp()
+  if(!registration.installing&&!registration.waiting)await registration.update()
+  const worker=registration.installing||registration.waiting||registration.active
+  const latest=await installedVersion(worker)
+  if(latest===appVersion){
+   caption.textContent='Version '+appVersion+' · Up to date'
+   if(button.isConnected)notify('You’re up to date.')
+   return
+  }
+  caption.textContent='Update ready · '+latest
+  // Never interrupt a form opened while a download was running.
+  if(!button.isConnected||modal!=='settings'||inFlight||!curtain.hidden||document.hidden){
+   if(curtain.hidden)notify('Update ready. Reopen the app to finish.')
+   return
+  }
+  location.reload()
+ }catch{
+  caption.textContent='Version '+appVersion+' · Try again'
+  if(button.isConnected)notify('Update check failed. Your saved data is unchanged.')
+ }finally{
+  checkingApp=false
+  button.removeAttribute('aria-busy')
+  button.disabled=false
+ }
+}
 function settings(){
  const s=state.prefs
  sheet('settings','Settings',`
  <div class="group">${row('rates','Euro','Exchange rates',s.updated?s.source+' · '+dayLabel(s.asOf,true):'EUR · USD · THB · AED')}
  ${toggle('gradients','Card gradients',s.gradients,'Palette')}
  ${toggle('onLeave','Hide when I leave',s.onLeave,'EyeOff')}</div>
+ <div class="group">${row('updateapp','RefreshCw','Update app','Version '+appVersion)}</div>
  <div class="feature"><h3>Backup & restore</h3>
  <div class="group">${row('json','Database','Export JSON','Full backup with profile photos, links and settings')+row('csv','FileSpreadsheet','Export CSV','Profiles, dates and gifts without photos or settings')+row('import','Import','Import JSON or CSV','Review before replacing your lists')}</div>
  </div>
@@ -881,6 +1068,7 @@ function act(a,id,el){
   case 'scope':scope=id;$('#modalHeading').textContent=scope==='star'?'Priorities':scope==='bought'?'Bought':'Search';return results()
   case 'priorities':case 'search':globalFilter={...blank(),cat:''};scope=a==='search'?'all':'star';query='';return search()
   case 'settings':return settings()
+  case 'updateapp':return updateApp(el)
   case 'rates':return rateSettings()
   case 'update':return updateRates(true)
   case 'json':case 'csv':return download(a)
@@ -951,7 +1139,7 @@ async function start(){
  updateDaily()
  if('serviceWorker' in navigator){
   try{
-   await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+   registration=await registerApp()
    await navigator.serviceWorker.ready;offline=true
    if(modal==='settings')settings()
   }catch{offline=false}
