@@ -3,7 +3,6 @@ export const cats=['Meals','Techs','Gadgets','Clothing','Travel & Experiences','
 export const symbols=['Utensils','Laptop','Headphones','Shirt','Plane','Dumbbell','Package']
 export const categoryIcons=[...symbols,'Gift','Heart','Star','Camera','ShoppingBag','Flower','Cake','Palette','Sparkles','Pin','Euro','Image','CalendarHeart']
 const defaultCategories=()=>cats.map((name,i)=>({name,icon:symbols[i]}))
-export const showsPlaces=c=>c?.showPlaces??(c?.icon==='Plane'||/\btravel\b/i.test(c?.name||''))
 export const ideaTypes={go:'Where to go',do:'What to do',try:'What to try'}
 const validAiNote=x=>x===undefined||(typeof x==='string'&&x.length<=10000)
 export function categoryProblem(list){
@@ -16,7 +15,6 @@ export function categoryProblem(list){
   if(key==='all'||key==='all categories')return 'That name is reserved for filters.'
   if(seen.has(key))return 'That category already exists.'
   if(!categoryIcons.includes(c.icon))return 'Choose a category icon.'
-  if(c.showPlaces!==undefined&&typeof c.showPlaces!=='boolean')return 'Check the Places shortcut.'
   if(!validAiNote(c.aiNote))return 'Check the category note for AI.'
   seen.add(key)
  }
@@ -63,18 +61,27 @@ export function dates(p,start=today()){
 export const person=(scene=0)=>({id:uid(),name:'',photo:'',scene,birth:'',nameday:'',mom:false,dad:false,events:[],sample:false})
 export const gift=id=>({id:uid(),person:id,title:'',category:'Other',added:today(),remindOn:'',buyOn:'',giveOn:'',kind:'unknown',low:null,high:null,currency:'EUR',occasion:'Just because',note:'',links:[],star:false,bought:'',paid:null,paidCurrency:'EUR',sample:false})
 const travelItem=()=>({id:uid(),title:'',location:'',added:today(),note:'',links:[]})
-export const destination=(person,wish='')=>({...travelItem(),person,wish,ideas:[]})
+export const destination=()=>({...travelItem(),ideas:[]})
 export const idea=kind=>({...travelItem(),kind,done:false})
-// Places can stand alone. Only an explicit link ties a destination to a wish.
-export function moveTrip(data,wish,person){
- for(const d of data.places||[])if(d.wish===wish)d.person=person
+// Old versions linked destinations to profiles and wishes. Keep every distinct
+// entry in its original list position, even when two cities have the same name.
+function detachTravel(data){
+ for(const d of data.places||[]){delete d.person;delete d.wish}
+ for(const c of data.categories)delete c.showPlaces
+ return data
 }
-export function searchPlaces(data,q='',person='',wish=''){
+export function reorderPlaces(list,id,to){
+ const from=list.findIndex(d=>d.id===id)
+ if(from<0||!Number.isInteger(to)||to<0||to>=list.length||from===to)return list
+ const next=list.slice()
+ next.splice(to,0,next.splice(from,1)[0])
+ return next
+}
+export function searchPlaces(data,q=''){
  const query=fold(q)
  const matches=item=>fold([item.title,item.location,item.note,item.mapUrl,...item.links.flatMap(l=>[l.label,l.url])].join(' ')).includes(query)
  const hits=[]
  for(const d of data.places||[]){
-  if(person&&d.person!==person||wish&&d.wish!==wish)continue
   const match=query&&d.ideas.find(matches)
   if(!query||match||matches(d))hits.push({place:d,match:match||null})
  }
@@ -140,18 +147,18 @@ export function aiBrief(data,{person='',category='',includeList=false,includePla
    }
    rows.push('• '+details.join(' · ')+(note(g.aiNote)?'\n  Note for AI — '+note(g.aiNote):''))
   }
-  if(includePlaces){
-   for(const d of data.places||[]){
-    if(d.person!==p.id)continue
-    if(category&&!(d.wish?data.gifts.some(g=>g.id===d.wish&&g.category===category):data.categories.some(c=>c.name===category&&showsPlaces(c))))continue
-    rows.push('• Destination · '+d.title+(note(d.aiNote)?'\n  Note for AI — '+note(d.aiNote):''))
-    for(const i of d.ideas)rows.push('  ◦ '+ideaTypes[i.kind]+' · '+i.title+(i.done?' (done)':'')+(note(i.aiNote)?'\n    Note for AI — '+note(i.aiNote):''))
-   }
-  }
   if(note(p.aiNote)&&(!category||person||rows.length))rows.unshift('Profile note for AI — '+note(p.aiNote))
   if(!rows.length)continue
   const alias=names?p.name:p.id==='me'?'Me':'Person '+(++number)
   sections.push([alias,...rows].join('\n'))
+ }
+ if(includePlaces&&data.places?.length){
+  const rows=['Travel']
+  for(const d of data.places){
+   rows.push('• Destination · '+d.title+(note(d.aiNote)?'\n  Note for AI — '+note(d.aiNote):''))
+   for(const i of d.ideas)rows.push('  ◦ '+ideaTypes[i.kind]+' · '+i.title+(i.done?' (done)':'')+(note(i.aiNote)?'\n    Note for AI — '+note(i.aiNote):''))
+  }
+  sections.push(rows.join('\n'))
  }
  if(!sections.length)return ''
  return [
@@ -235,7 +242,6 @@ const day=x=>typeof x==='string'&&x.length===5&&validDate('2000-'+x)
 const goodLinks=list=>Array.isArray(list)&&list.every(l=>text(l?.label,150)&&text(l.url)&&l.url&&urlOf(l.url)===l.url)
 const goodTravelItem=x=>named(x?.title)&&text(x.location,250)&&validDate(x.added)&&text(x.note)&&validAiNote(x.aiNote)&&goodLinks(x.links)
  &&(x.photo===undefined||goodImage(x.photo))&&(x.mapUrl===undefined||googleMapsUrl(x.mapUrl)===x.mapUrl)
-const ownsPlace=(data,d)=>data.people.some(p=>p.id===d.person)&&(d.wish===''||data.gifts.some(g=>g.id===d.wish&&g.person===d.person))
 export function validate(data){
  ensure(data?.version===1&&Array.isArray(data.people)&&data.people.length&&Array.isArray(data.gifts),'Choose a Wishes backup.')
  data.categories??=defaultCategories()
@@ -266,7 +272,7 @@ export function validate(data){
   ensure(Array.isArray(data.places),'Check destinations.')
   const ids=new Set()
   for(const d of data.places){
-   ensure(goodTravelItem(d)&&ownsPlace(data,d)&&Array.isArray(d.ideas),'Check destinations, profiles and linked wishes.')
+   ensure(goodTravelItem(d)&&Array.isArray(d.ideas),'Check destination details, photos and links.')
    key(d.id,ids)
    for(const i of d.ideas){
     ensure(goodTravelItem(i)&&typeof i.kind==='string'&&Object.hasOwn(ideaTypes,i.kind)&&bool(i.done),'Check travel ideas and links.')
@@ -278,11 +284,11 @@ export function validate(data){
  ensure(s&&[s.auto,s.mask,s.onLeave].every(bool)&&text(s.source,50)&&(!s.updated||Number.isFinite(Date.parse(s.updated)))&&(!s.asOf||validDate(s.asOf))&&s.rates&&typeof s.rates==='object'&&Object.entries(s.rates).every(([c,r])=>currencies.slice(1).includes(c)&&rateValid(r)),'Invalid settings.')
  s.gradients??=true
  ensure(bool(s.gradients),'Check the card color setting.')
- return data
+ return detachTravel(data)
 }
 const pKeys='id name scene birth nameday mom dad events sample'.split(' ')
 const gKeys=[...'id title category added star occasion kind low high currency links note bought paid paidCurrency sample'.split(' '),...planKeys]
-const placeKeys='id title location wish added links note aiNote mapUrl'.split(' ')
+const placeKeys='id title location added links note aiNote mapUrl'.split(' ')
 const ideaKeys='id kind title location done added links note aiNote mapUrl'.split(' ')
 const headers=[...pKeys.map(k=>'person_'+k),...gKeys.map(k=>'gift_'+k)]
 function cell(v){
@@ -300,10 +306,9 @@ export function csvOut(s){
   if(!gifts.length)gifts.push({})
   for(const g of gifts)addRow(p,g)
  }
- // Keep each idea on its own spreadsheet row, without counting it as a gift.
+ // Travel rows have empty profile and wish columns. Row order is manual order.
  for(const d of s.places||[]){
-  const p=s.people.find(x=>x.id===d.person)
-  for(const i of d.ideas.length?d.ideas:[{}])addRow(p,{},d,i)
+  for(const i of d.ideas.length?d.ideas:[{}])addRow({},{},d,i)
  }
  return '\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')
 }
@@ -354,16 +359,10 @@ export function readBackup(str,settings=prefs()){
     return [k,k==='scene'?Number(v):v]
    }))
   }
-  const p=pick(pKeys,'person'),g=pick(gKeys,'gift')
-  const profileNote=row[cols.indexOf('person_aiNote')],wishNote=row[cols.indexOf('gift_aiNote')]
-  if(profileNote)p.aiNote=profileNote
-  if(wishNote)g.aiNote=wishNote
-  if(!data.people.some(x=>x.id===p.id))data.people.push({...p,photo:''})
-  if(g.id||g.title)data.gifts.push({...g,person:p.id,id:g.id||uid()})
   const placeID=row[cols.indexOf('place_id')],ideaID=row[cols.indexOf('idea_id')]
   if(placeID||ideaID||row[cols.indexOf('place_title')]||row[cols.indexOf('idea_title')]){
    ensure(placeID,'Missing destination ID.')
-   const d={...pick(placeKeys,'place'),person:p.id}
+   const d=pick(placeKeys,'place')
    if(!d.aiNote)delete d.aiNote
    if(!d.mapUrl)delete d.mapUrl
    if(!places.has(placeID)){
@@ -379,7 +378,14 @@ export function readBackup(str,settings=prefs()){
     if(!item.mapUrl)delete item.mapUrl
     place.ideas.push(item)
    }
+   continue
   }
+  const p=pick(pKeys,'person'),g=pick(gKeys,'gift')
+  const profileNote=row[cols.indexOf('person_aiNote')],wishNote=row[cols.indexOf('gift_aiNote')]
+  if(profileNote)p.aiNote=profileNote
+  if(wishNote)g.aiNote=wishNote
+  if(!data.people.some(x=>x.id===p.id))data.people.push({...p,photo:''})
+  if(g.id||g.title)data.gifts.push({...g,person:p.id,id:g.id||uid()})
  }
  data.people.sort((a,b)=>(b.id==='me')-(a.id==='me'))
  return validate(data)
@@ -464,11 +470,11 @@ export function reconcile(base,mine,latest,restore=false){
    if(edit)remote.set(key,edit);else remote.delete(key)
   }
   const order=list=>list.map(x=>x.id)
+  if(field==='places'&&!same(order(a),order(b))&&!same(order(a),order(c))&&!same(order(b),order(c)))return null
   const ids=same(order(a),order(b))?order(c):order(b)
   next[field]=[...new Set([...ids,...remote.keys()])].filter(id=>remote.has(id)).map(id=>remote.get(id))
  }
  if(next.gifts.some(g=>!next.people.some(p=>p.id===g.person)))return null
- if(next.places?.some(d=>!ownsPlace(next,d)))return null
  if(next.categories&&next.gifts.some(g=>!next.categories.some(c=>c.name===g.category)))return null
  return next
 }
@@ -477,7 +483,7 @@ export function normalize(data){
  data.categories??=defaultCategories()
  data.prefs.gradients??=true
  for(const g of data.gifts){delete g.image;for(const k of planKeys)g[k]??=''}
- return data
+ return detachTravel(data)
 }
 export function upcomingDates(p,start){
  return dates(p,start).map(([icon,label,key])=>{

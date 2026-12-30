@@ -1,4 +1,4 @@
-import {googleMapsUrl,travelMap,keepPhotos,showsPlaces,ideaTypes,destination,idea,moveTrip,searchPlaces,aiBrief,normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
+import {googleMapsUrl,travelMap,keepPhotos,ideaTypes,destination,idea,reorderPlaces,searchPlaces,aiBrief,normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
 import {ic} from './icons.js'
 const $=(s,b=document)=>b.querySelector(s), $$=(s,b=document)=>[...b.querySelectorAll(s)]
 const app=$('#app'),layer=$('#layer'),toast=$('#toast'),curtain=$('#curtain')
@@ -30,7 +30,7 @@ window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.4.0'
+const appVersion='2.5.0'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -192,7 +192,7 @@ function people(){
  </section>`
 }
 function nav(){
- return `<nav class="dock" aria-label="Main"><div class="navlinks">${action('search',ic('Search',22)+'<span>Search</span>','find','','Search everyone')}${icon('places','Plane','Travel',pid||'me','',23)}${icon('priorities','Star','Priority wishes','','',22)}${icon('settings','Ellipsis','Settings and backups','','',25)}</div>${plus('add')}</nav>`
+ return `<nav class="dock" aria-label="Main"><div class="navlinks">${action('search',ic('Search',22)+'<span>Search</span>','find','','Search everyone')}${icon('places','Plane','Travel','','',23)}${icon('priorities','Star','Priority wishes','','',22)}${icon('settings','Ellipsis','Settings and backups','','',25)}</div>${plus('add')}</nav>`
 }
 function profile(p){
  const hide=state.prefs.mask
@@ -240,7 +240,7 @@ function giftCard(g,global=false){
  ${g.note?`<span class="excerpt">${esc(g.note)}</span>`:''}
  <div class="commerce">${money(g)}${links(g)}</div>
  ${g.bought?`<span class="purchase">${ic('Check',14)}Bought ${dayLabel(g.bought,true)}</span>`:''}
- <div class="giftPlans">${planButton(g)}${tripButton(g)}</div>
+ <div class="giftPlans">${planButton(g)}</div>
  <div class="shortcuts">
  ${action('star',ic('Star',21,g.star),'icon '+(g.star?'gold':''),g.id,g.star?'Remove priority':'Make priority')}
  ${icon('buy',g.bought?'CircleCheck':'ShoppingBag',g.bought?'Edit purchase':'Mark as bought',g.id,g.bought?'mint':'',19)}
@@ -253,7 +253,6 @@ function listHTML(list,global){
 }
 function wishlist(p){
  const list=selectGifts(state,{pid:p.id,status,cat:category,...filter})
- const travelPanel=!state.prefs.mask&&travelCategory(category)
  const est=total(state.gifts.filter(g=>g.person===p.id&&!g.bought),state.prefs.rates)
  return `<section class="pane wishpane profile">${profile(p)}
  <div class="sectiontitle">
@@ -261,8 +260,7 @@ function wishlist(p){
  ${status==='open'&&!state.prefs.mask&&est?`<small>${esc(est)}</small>`:''}</div>
  ${icon('filter','SlidersHorizontal','Filter and sort','',filtered()?'tinted':'',21)}${plus('newgift',p.id)}</div>
  ${catbar()}
- ${travelPanel?placesEntry(p):''}
- <div class="giftlist">${travelPanel&&!list.length&&!filtered()?action('newgift',ic('Plus',18)+'Add a wish','text',p.id):listHTML(list,false)}</div>
+ <div class="giftlist">${listHTML(list,false)}</div>
  </section>`
 }
 function resetFilter(){status='open';category='';filter=blank()}
@@ -481,6 +479,7 @@ function changes(message,undo=false,reset=false){
  if(message)notify(message,undo||null)
 }
 function sheet(type,title,body,saveTitle='',back='',narrow=false){
+ cancelPlaceDrag()
  cancelEdge()
  crop=null
  if(layer.hidden)focusBefore=document.activeElement
@@ -507,6 +506,7 @@ function sheet(type,title,body,saveTitle='',back='',narrow=false){
 function closeSheet(){
  if(layer.hidden)return
  if(exitAnim){exitAnim.cancel();exitAnim=null}
+ cancelPlaceDrag()
  pull=null;crop=null
  layer.hidden=true;layer.innerHTML='';app.inert=false
  document.body.classList.remove('present');modal='';draft=null;confirmAction=null
@@ -590,7 +590,7 @@ function shareWithAI(){
  <p class="hint">Review the text below before sharing it with ChatGPT or Claude. Only this preview will be shared.</p>
  <div class="pair">${label('Person',select('aiPerson',[['','Everyone'],...state.people.map(p=>[p.id,p.name])],'','Person'))}
  ${label('Category',select('aiCategory',[['','All categories'],...categoryNames()],'','Category'))}</div>
- <div class="group">${toggle('includeList','Include open wishes',false,'Gift')}${state.places?.length?toggle('includePlaces','Include places & ideas',false,'MapFold'):''}${toggle('includeNames','Include profile names',false,'UsersRound')}</div>
+ <div class="group">${toggle('includeList','Include open wishes',false,'Gift')}${state.places?.length?toggle('includePlaces','Include all travel plans',false,'MapFold'):''}${toggle('includeNames','Include profile names',false,'UsersRound')}</div>
  ${label('Your question (optional)','<textarea name="aiQuestion" rows="2" maxlength="2000" placeholder="What should I prioritize and why?"></textarea>')}
  <div class="field"><span>Preview</span>
  <textarea readonly aria-label="Preview" id="aiPreview" rows="7"></textarea>
@@ -599,7 +599,7 @@ function shareWithAI(){
  ${action('copyai',ic('Copy',18)+'Copy','secondary')}
  ${navigator.share?action('shareai',ic('Upload',19)+'Share','primary'):action('saveai',ic('Download',18)+'Save .txt','primary')}
  </div>${navigator.share?action('saveai',ic('Download',18)+'Save as text file','text'):''}</div>
- <p class="hint">Notes include their category or wish title. ${state.places?.length?'Places, ideas and their AI notes are included only if selected. ':''}Photos, addresses, dates, links and regular notes stay out of the preview. Check any personal details you typed.</p>`,'',back)
+ <p class="hint">Notes include their category or wish title. ${state.places?.length?'Travel is a separate list. When selected, it includes all destinations, ideas and their AI notes regardless of the filters above. ':''}Photos, addresses, dates, links and regular notes stay out of the preview. Check any personal details you typed.</p>`,'',back)
  refreshBrief()
 }
 function refreshBrief(){
@@ -749,67 +749,205 @@ function readLinks(){
  return links
 }
 
-// Places live outside the purchase list. A trip filter links them to a travel wish.
-const travelCategory=name=>showsPlaces(state.categories.find(c=>c.name===name))
-const linkedPlaces=id=>(state.places||[]).filter(d=>d.wish===id)
-const isTrip=g=>travelCategory(g.category)||linkedPlaces(g.id).length>0
+// Travel has a single ordered list on this device. Wishes stay on profiles.
 const findPlace=id=>state.places?.find(d=>d.id===id)
 const ideasIcons={go:'MapPin',do:'Compass',try:'Utensils'}
 const ideaHints={go:'Market, viewpoint or café',do:'Boat ride or cooking class',try:'Local dish or something new'}
-let travel
-function placesEntry(p){
- const names=(state.places||[]).filter(d=>d.person===p.id).map(d=>d.title)
- const subtitle=names.length?names.slice(0,3).join(' · '):'Where to go, what to do & try'
- return action('places',ic('MapFold',23)+`<span><b>Places</b><small>${esc(subtitle)}</small></span>`+ic('ChevronRight',19),'placesEntry',p.id,'Places')
-}
-function tripButton(g){
- if(!isTrip(g))return ''
- const count=linkedPlaces(g.id).length
- return action('tripplaces',ic('MapPin',16)+(count?'Places · '+count:'Places'),'planlink tripLink',g.id,'Places for '+g.title)
-}
-function tripOptions(person){
- return state.gifts.filter(g=>g.person===person&&isTrip(g)).map(g=>[g.id,g.title+(g.bought?' · Bought':'')])
-}
-function openPlaces(person,wish=''){
- travel={person,wish,active:'',q:'',scroll:0,listScroll:0,back:modal==='detail'?'tripdetail':'',origin:wish}
+let travel,placeDrag
+function openPlaces(){
+ travel={active:'',q:'',scroll:0,listScroll:0,hideDone:false}
  showPlaces()
 }
 function showPlaces(){
- const choices=tripOptions(travel.person)
- const chooser=select('placePerson',state.people.map(p=>[p.id,p.name]),travel.person,'Places for')
- const trips=choices.length?select('placeWish',[['','All trips'],...choices],travel.wish,'Filter by travel wish'):''
- const searchBox=`<div class="searchbar">${ic('Search',19)}${input('placeSearch',travel.q,'Destinations, ideas or links','type="search" aria-label="Search places"')}</div>`
- sheet('places','Places',`<div class="tripFilters">${chooser}${trips}</div>
- <div class="newPlace">${action('newplace',ic('Plus',20)+'Add destination','primary')}</div>
- ${(state.places||[]).some(d=>d.person===travel.person)?searchBox:''}
- <div id="destinations"></div>`,'',travel.back)
+ const populated=state.places?.length
+ sheet('places','Travel','<div id="destinations"></div>')
+ if(populated){
+  $('.sheet header').insertAdjacentHTML('beforeend',icon('newplace','Plus','Add destination','','addDestination',23))
+  $('#form').insertAdjacentHTML('beforebegin',`<div class="travelTools">
+  <div class="searchbar">${ic('Search',19)}${input('placeSearch',travel.q,'Search places & ideas','id="placeQuery" type="search" aria-label="Search places"')}</div>
+  ${action('reorder',ic('ArrowRightLeft',17)+'Reorder','sortTrips')}
+  ${action('clearplaces','Clear','text clearTrips')}</div>`)
+ }
  renderPlaces()
  $('#form').scrollTop=travel.listScroll
 }
+function travelIntro(){
+ return `<section class="travelIntro">
+ <div class="flightArt" aria-hidden="true">
+ <svg viewBox="0 0 310 160" fill="none" stroke="currentColor">
+ <g opacity=".32"><circle cx="155" cy="85" r="67"/><ellipse cx="155" cy="85" rx="35" ry="67"/>
+ <path d="M88 85h134M155 18v134M99 48Q155 73 211 48M99 122Q155 97 211 122"/></g>
+ <path class="flightTrail" d="M26 112C46 68 113 39 166 75S236 118 282 44" stroke-width="1.7" stroke-dasharray="4 6" stroke-linecap="round"/>
+ <circle cx="26" cy="112" r="4" fill="currentColor"/><circle cx="26" cy="112" r="10" opacity=".35"/>
+ </svg>${ic('Plane',35)}</div>
+ <h2>Where to next?</h2>
+ <p>Save a destination and collect places to go, things to do and food to try.</p>
+ ${action('newplace',ic('Plus',21)+'Add destination','primary')}
+ </section>`
+}
+function placeTint(d){
+ const seed=[...d.id].reduce((n,s)=>n+s.charCodeAt(0),0)
+ return theme([5,2,0,3,4][seed%5])
+}
+function progressBar(d){
+ const done=d.ideas.filter(i=>i.done).length,total=d.ideas.length
+ if(!total)return ''
+ return `<span class="placeCount"><progress max="${total}" value="${done}" aria-label="Ideas completed"></progress>${done===total?ic('CircleCheck',15)+'All done':done+' of '+total+' done'}</span>`
+}
+function ideaProgress(d){
+ if(!d.ideas.length)return ''
+ const filter=travel.hideDone||d.ideas.some(i=>i.done)
+ return progressBar(d)+(filter?action('toggledone',travel.hideDone?'Show all':'Hide done','text'):'')
+}
+function placeCard({place:d,match}){
+ const pic=d.photo?`<img src="${img(d.photo)}" alt="" loading="lazy">`:''
+ const area=d.location?`<small>${ic('MapPin',14)}${esc(d.location)}</small>`:''
+ const found=match?`<span class="ideaMatch">${ic(ideasIcons[match.kind],15)}${esc(match.title)}</span>`:progressBar(d)
+ return `<article class="placeCard ${pic?'withPhoto':''}" style="${placeTint(d)}">
+ ${action('openplace',pic+`<span class="placeLabel">${area}<b>${esc(d.title)}</b>${found}</span>`,'placeMain',d.id,'Open '+d.title)}
+ <a class="placeMap" href="${esc(travelMap(d,d))}" aria-label="Open ${esc(d.title)} in Google Maps" title="Google Maps" target="_blank" rel="noopener noreferrer">${ic('Navigate',19)}</a></article>`
+}
 function renderPlaces(){
- const list=searchPlaces(state,travel.q,travel.person,travel.wish)
- const empty=travel.q?'<p class="hint">No places found</p>':`<div class="placeEmpty">${ic('MapFold',37)}<h3>Where next?</h3><p class="hint">Save a destination, then add places to visit, things to do and food to try.</p></div>`
- $('#destinations').innerHTML=list.length?list.map(({place:d,match})=>{
-  const done=d.ideas.filter(i=>i.done).length
-  const subtitle=match?match.title:[d.location,d.wish&&findG(d.wish)?.title].filter(Boolean).join(' · ')
-  const count=d.ideas.length
-  const progress=count?done+' of '+count+' done':'Add ideas'
-  const mark=d.photo?`<img class="placeThumb" src="${img(d.photo)}" alt="" loading="lazy">`:`<span class="placeMark">${ic(count&&count===done?'CircleCheck':'MapPin',22)}</span>`
-  return action('openplace',`${mark}
-  <span class="placeLabel"><b>${esc(d.title)}</b>${subtitle?`<small>${esc(subtitle)}</small>`:''}
-  <span class="placeCount">${progress}${count?`<progress max="${count}" value="${done}" aria-label="Ideas completed"></progress>`:''}</span></span>${ic('ChevronRight',18)}`,'placeCard',d.id,'Open '+d.title)
- }).join(''):empty
+ const dest=$('#destinations')
+ if(!state.places?.length){dest.innerHTML=travelIntro();return}
+ $('.sortTrips').hidden=!!travel.q||state.places.length<2
+ $('.clearTrips').hidden=!travel.q
+ const list=searchPlaces(state,travel.q)
+ dest.innerHTML=list.length?list.map(placeCard).join(''):'<p class="hint noPlaces">No matching destinations or ideas</p>'
 }
 function openPlace(id,fromSearch=false){
  const d=findPlace(id)
  const q=fromSearch?query:travel.q
- if(fromSearch)travel={person:d.person,wish:'',q:'',listScroll:0,back:'',search:true}
+ if(fromSearch)travel={q:'',listScroll:0,search:true}
  else travel.listScroll=$('#form').scrollTop
  travel.active=id
  travel.scroll=0
+ travel.hideDone=false
  const match=q&&searchPlaces({places:[d]},q)[0]?.match
  destinationSheet(match?.id)
 }
+function orderRow(d){
+ const thumb=d.photo?`<img src="${img(d.photo)}" alt="" loading="lazy">`:ic('MapPin',19)
+ return `<div class="orderRow" data-place="${esc(d.id)}">
+ <span class="grip" aria-hidden="true">${ic('Menu',20)}</span>
+ <span class="orderThumb" style="${placeTint(d)}">${thumb}</span>
+ <div class="orderName"><b>${esc(d.title)}</b>${d.location?`<small>${esc(d.location)}</small>`:''}</div>
+ ${icon('placeup','ArrowUp','Move '+d.title+' up',d.id,'',19)}
+ ${icon('placedown','ArrowDown','Move '+d.title+' down',d.id,'',19)}</div>`
+}
+function togglePlaceOrder(){
+ if(placeDrag)return
+ if(modal==='placeorder'){
+  showPlaces()
+  if(travel.moved)$(`[data-act="openplace"][data-id="${travel.moved}"]`)?.scrollIntoView({block:'nearest'})
+  return
+ }
+ travel.listScroll=$('#form').scrollTop
+ travel.moved=''
+ const top=$('#form').getBoundingClientRect().top
+ const first=$$('.placeMain').find(b=>b.getBoundingClientRect().bottom>top)?.dataset.id
+ sheet('placeorder','Reorder',`<div id="placeOrder">${state.places.map(orderRow).join('')}</div>
+ <span class="srOnly" id="placePosition" role="status"></span>`)
+ $('.sheet header').insertAdjacentHTML('beforeend',action('reorder','Done','done'))
+ $('#form').insertAdjacentHTML('beforebegin','<p class="orderHint">Drag the handle or tap the arrows.</p>')
+ const list=$('#placeOrder')
+ updateOrderButtons(list)
+ if(first)$('#form').scrollTop=$(`[data-place="${first}"]`,list).offsetTop
+ list.onpointerdown=startPlaceDrag
+ list.onpointermove=e=>{if(placeDrag?.pointer===e.pointerId)placeDrag.y=e.clientY}
+ list.onpointerup=e=>{
+  const g=placeDrag
+  if(g?.pointer!==e.pointerId)return
+  g.y=e.clientY
+  paintPlaceDrag(g)
+  const before=orderPositions(list)
+  cancelPlaceDrag()
+  movePlace(g.row.dataset.place,g.to,before)
+ }
+ list.onpointercancel=list.onlostpointercapture=e=>{if(e.pointerId===placeDrag?.pointer)cancelPlaceDrag()}
+}
+function updateOrderButtons(list){
+ const rows=[...list.children]
+ rows.forEach((row,i)=>{
+  $('[data-act=placeup]',row).disabled=i===0
+  $('[data-act=placedown]',row).disabled=i===rows.length-1
+ })
+}
+const orderPositions=list=>new Map([...list.children].map(r=>[r,r.getBoundingClientRect().top]))
+function stepPlace(id,action){
+ if(placeDrag)return
+ const from=state.places.findIndex(d=>d.id===id)
+ movePlace(id,from+(action==='placeup'?-1:1),orderPositions($('#placeOrder')),action)
+}
+function movePlace(id,to,positions,focus){
+ const list=$('#placeOrder'),next=reorderPlaces(state.places,id,to)
+ if(next===state.places)return
+ const row=$(`[data-place="${id}"]`,list)
+ // Land the row on release, before the device finishes writing photos.
+ row.remove()
+ list.insertBefore(row,list.children[to]||null)
+ updateOrderButtons(list)
+ if(focus){
+  const b=$(`[data-act="${focus}"]`,row)
+  const target=b.disabled?$('button:enabled',row):b
+  target.focus({preventScroll:true})
+  row.scrollIntoView({block:'nearest'})
+ }
+ for(const [el,top] of positions){
+  const dy=top-el.getBoundingClientRect().top
+  if(dy)animate(el,[{transform:`translateY(${dy}px)`},{transform:'none'}],230)
+ }
+ commitPlaces(next,()=>{
+  travel.moved=id
+  $('#placePosition').textContent=next[to].title+', '+(to+1)+' of '+next.length
+ },()=>{
+  list.innerHTML=state.places.map(orderRow).join('')
+  updateOrderButtons(list)
+ })
+}
+// Only the handle captures touches. The rest of the list stays scrollable on iOS.
+function startPlaceDrag(e){
+ const handle=e.target.closest('.grip')
+ if(!handle||!e.isPrimary||e.button!==0||placeDrag||layer.hasAttribute('aria-busy'))return
+ const list=e.currentTarget,rows=[...list.children],row=handle.closest('.orderRow')
+ const form=$('#form'),from=rows.indexOf(row)
+ const step=rows[1].offsetTop-rows[0].offsetTop
+ handle.setPointerCapture(e.pointerId)
+ const g=placeDrag={pointer:e.pointerId,form,rows,row,from,to:from,step,y:e.clientY,start:e.clientY,scroll:form.scrollTop}
+ row.classList.add('lifting')
+ const tick=()=>{
+  if(placeDrag!==g)return
+  if(!list.isConnected||!curtain.hidden)return cancelPlaceDrag()
+  const bounds=form.getBoundingClientRect()
+  const edge=g.y<bounds.top+48?g.y-bounds.top-48:Math.max(0,g.y-bounds.bottom+48)
+  if(edge)form.scrollTop+=Math.max(-12,Math.min(12,edge*.22))
+  paintPlaceDrag(g)
+  g.frame=requestAnimationFrame(tick)
+ }
+ g.frame=requestAnimationFrame(tick)
+}
+function paintPlaceDrag(g){
+ const y=g.y-g.start+g.form.scrollTop-g.scroll
+ const dy=Math.max(-g.from*g.step,Math.min((g.rows.length-1-g.from)*g.step,y))
+ g.row.style.transform=`translateY(${dy}px)`
+ const to=g.from+Math.round(dy/g.step)
+ if(to===g.to)return
+ g.to=to
+ g.rows.forEach((row,i)=>{
+  if(i===g.from)return
+  const n=i>g.from&&i<=to?-1:i<g.from&&i>=to?1:0
+  row.style.transform=n?`translateY(${n*g.step}px)`:''
+ })
+}
+function cancelPlaceDrag(){
+ const g=placeDrag
+ if(!g)return
+ placeDrag=null
+ cancelAnimationFrame(g.frame)
+ g.row.classList.remove('lifting')
+ for(const row of g.rows)row.style.transform=''
+}
+
 function travelLinks(item,d){
  const url=travelMap(item,d)
  const map=url?`<a class="mapLink" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(item.title)} in Google Maps">${ic('Navigate',15)}Google Maps</a>`:''
@@ -838,19 +976,18 @@ function travelIdea(i,d){
 function destinationSheet(focusId=''){
  const d=findPlace(travel.active)
  if(!d)return showPlaces()
- const info=[findP(d.person).name,d.wish&&findG(d.wish)?.title].filter(Boolean).join(' · ')
  const groups=Object.entries(ideaTypes).map(([kind,title])=>{
   const items=d.ideas.filter(i=>i.kind===kind)
   return `<section class="ideaGroup ${kind}">
   ${action('newidea',ic(ideasIcons[kind],20)+`<span>${title}</span>`+ic('Plus',20),'ideaHeader',kind,'Add to '+title)}
   ${items.map(i=>travelIdea(i,d)).join('')}</section>`
  }).join('')
- sheet('destination','Destination',`<section class="destinationHead">
+ sheet('destination','Destination',`<section class="destinationHead" style="${placeTint(d)}">
  ${travelPhoto(d)}
- <div class="travelHeading"><div><small>${esc(info)}</small><h2>${esc(d.title)}</h2>${d.location?`<p>${esc(d.location)}</p>`:''}</div>${icon('editplace','Pencil','Edit destination',d.id,'',19)}</div>
+ <div class="travelHeading"><div><h2>${esc(d.title)}</h2>${d.location?`<p>${esc(d.location)}</p>`:''}</div>${icon('editplace','Pencil','Edit destination',d.id,'',19)}</div>
  ${d.note?`<p class="note">${esc(d.note)}</p>`:''}
  ${travelLinks(d,d)}</section>
- <div class="ideaGroups">${groups}</div>`,'',travel.search?'returnsearch':'placeslist')
+ <div id="tripProgress">${ideaProgress(d)}</div><div class="ideaGroups ${travel.hideDone?'hideDone':''}">${groups}</div>`,'',travel.search?'returnsearch':'placeslist')
  $('#form').scrollTop=travel.scroll
  if(focusId){
   const item=$('[data-idea="'+focusId+'"]',layer)
@@ -862,20 +999,17 @@ function editTravel(isIdea,id='',kind='go'){
  const d=findPlace(travel.active)
  if(modal==='places')travel.listScroll=$('#form').scrollTop
  if(modal==='destination')travel.scroll=$('#form').scrollTop
- const item=draft=isIdea?(id?clone(d.ideas.find(i=>i.id===id)):idea(kind)):(id?clone(d):destination(travel.person,travel.wish))
- const choices=tripOptions(travel.person)
- const trip=choices.length?label('Travel wish (optional)',select('linkedWish',[['','No linked wish'],...choices],item.wish,'Travel wish')):''
+ const item=draft=isIdea?(id?clone(d.ideas.find(i=>i.id===id)):idea(kind)):(id?clone(d):destination())
  const types=`<div class="ideaPicker" role="radiogroup" aria-label="Idea type">${Object.keys(ideaTypes).map(k=>
   `<label class="${k}"><input type="radio" name="ideaKind" value="${k}" ${k===item.kind?'checked':''}><span>${ic(ideasIcons[k],17)}${k[0].toUpperCase()+k.slice(1)}</span></label>`).join('')}</div>`
  const title=isIdea?(id?'Edit idea':'New idea'):(id?'Edit destination':'New destination')
  sheet(isIdea?'idea':'place',title,`
- <div class="tripContext">${ic(isIdea?'MapPin':'UserRound',17)}${esc(isIdea?d.title:findP(travel.person).name)}</div>
+ ${isIdea?`<div class="tripContext">${ic('MapPin',17)}${esc(d.title)}</div>`:''}
  ${isIdea?types:''}
  ${label(isIdea?'Idea':'Destination',input('title',item.title,isIdea?ideaHints[item.kind]:'Country, city, island or region','maxlength="150"'))}
  ${uploadBox(true)}
  ${label(isIdea?'Address or area (optional)':'Country or area (optional)',input('location',item.location,isIdea?'Street, neighborhood or venue':'Add context for Google Maps','maxlength="250"'))}
  ${label('Google Maps link (optional)',input('mapUrl',item.mapUrl,'Paste a Google Maps link','inputmode="url" autocapitalize="off" spellcheck="false"'))}
- ${isIdea?'':trip}
  ${label('Note',`<textarea name="note" rows="3" maxlength="10000" placeholder="${isIdea?'Tips, hours or what to order':'Things to remember'}">${esc(item.note)}</textarea>`)}
  ${linkEditor(item)}
  ${noteForAI(item,isIdea?'What should AI know about this idea?':'Travel style, interests or budget')}
@@ -901,25 +1035,26 @@ function saveTravel(){
   else ideas[index]=item
   return writePlace({...d,ideas},()=>destinationSheet(item.id))
  }
- item.wish=$('[name=linkedWish]')?val('linkedWish'):''
  const fresh=!findPlace(item.id)
  writePlace(item,()=>{
   travel.active=item.id
-  if(travel.wish&&travel.wish!==item.wish)travel.wish=''
-  if(fresh){travel.q='';travel.listScroll=0}
+  if(fresh){travel.q='';travel.listScroll=0;travel.hideDone=false}
   travel.scroll=0
   destinationSheet()
  })
 }
-async function writePlace(place,after,remove=false){
- if(layer.hasAttribute('aria-busy'))return
- const before=state
+function writePlace(place,after,remove=false){
  const places=(state.places||[]).slice()
  const index=places.findIndex(d=>d.id===place.id)
  if(remove&&index<0)return
  if(remove)places.splice(index,1)
  else if(index<0)places.unshift(place)
  else places[index]=place
+ return commitPlaces(places,after)
+}
+async function commitPlaces(places,after,rollback){
+ if(layer.hasAttribute('aria-busy'))return
+ const before=state
  layer.setAttribute('aria-busy','true')
  const form=$('#form')
  try{
@@ -927,10 +1062,10 @@ async function writePlace(place,after,remove=false){
   await save()
  }catch(err){
   if(err.message!=='Newer changes')state=before
+  if(form.isConnected)rollback?.()
   notify(err.message==='Newer changes'?'Places changed in another window. Please retry.':'Could not save this change on this device.')
   return
  }finally{layer.removeAttribute('aria-busy')}
- render()
  if(form.isConnected)after()
 }
 function checkIdea(id){
@@ -939,6 +1074,7 @@ function checkIdea(id){
  writePlace({...d,ideas},()=>{
   const i=ideas.find(i=>i.id===id),b=$('[data-idea="'+id+'"] .ideaCheck',layer)
   b.closest('article').classList.toggle('checked',i.done)
+  $('#tripProgress').innerHTML=ideaProgress({...d,ideas})
   b.innerHTML=ic(i.done?'CircleCheck':'Circle',22)
   b.setAttribute('aria-label',b.title=(i.done?'Reopen ':'Complete ')+i.title)
   animate(b,[{transform:'scale(.82)'},{transform:'scale(1.1)'},{transform:'none'}],230)
@@ -998,7 +1134,7 @@ function saveGift(){
  if(!g.bought)g.paidCurrency=currency
  const idx=state.gifts.findIndex(x=>x.id===g.id)
  if(idx===-1){state.gifts.unshift(g);resetFilter();if(pid)pid=g.person}
- else {state.gifts[idx]=g;moveTrip(state,g.id,g.person)}
+ else state.gifts[idx]=g
  changes(idx===-1?'Wish added':'Wish saved',false,idx===-1)
 }
 function detail(id){
@@ -1007,14 +1143,14 @@ function detail(id){
  ${links(g)}
  ${g.note?`<p class="note">${esc(g.note)}</p>`:''}
  <div class="facts"><div>Added<b>${dayLabel(g.added,true)}</b></div><div>Occasion<b>${esc(g.occasion)}</b></div>${g.bought?`<div>Bought<b>${dayLabel(g.bought,true)}</b></div><div>Original price<b>${esc(price(g,state.prefs.rates,false).label)}</b></div>`:''}</div>
- <div class="group">${isTrip(g)?row('tripplaces','MapFold','Places','Where to go, what to do & try',id):''}${row('plan','CalendarClock','Plan dates',planInfo(g),id)}</div>
+ <div class="group">${row('plan','CalendarClock','Plan dates',planInfo(g),id)}</div>
  ${action('buy',ic('ShoppingBag',19)+(g.bought?'Purchase details':'Mark as bought'),'primary',id)}
  <div class="group">${row('editgift','Pencil','Edit wish','',id)+row('star','Star',g.star?'Remove priority':'Make priority','',id)+row('move','ArrowRightLeft','Move to someone else','',id)+row('duplicate','Copy','Duplicate','',id)+row('deletegift','Trash2','Delete wish','',id,'negative')}</div>`)
  draft=g
 }
 function transfer(id,copy){
  const g=draft=findG(id)
- sheet(copy?'duplicate':'move',copy?'Duplicate':'Move wish',`<h3>${esc(g.title)}</h3>${label('For',personSelect(g.person))}${linkedPlaces(id).length?'<p class="hint">'+(copy?'Linked places stay with the original wish.':'Linked places will move with this wish.')+'</p>':''}`,copy?'Copy':'Move')
+ sheet(copy?'duplicate':'move',copy?'Duplicate':'Move wish',`<h3>${esc(g.title)}</h3>${label('For',personSelect(g.person))}`,copy?'Copy':'Move')
 }
 function buy(id){
  const g=draft=findG(id)
@@ -1104,7 +1240,7 @@ function results(){
  $('#results').innerHTML=`<div class="switches scopes">${[['all','All'],['star','Priority'],['bought','Bought']].map(([v,n])=>action('scope',n,scope===v?'active':'',v)).join('')}</div>
  ${people.length?`<div class="resultspeople">${people.map(p=>action('person',face(p)+`<span>${esc(p.name)}</span>`,'mini',p.id)).join('')}</div>`:''}
  <div class="group">${list.map(g=>row('detail',g.bought?'ShoppingBag':g.star?'Star':categorySymbol(g.category),g.title,findP(g.person).name+' · '+price(g,state.prefs.rates).label+(g.bought?' · Bought':''),g.id)).join('')}</div>
- ${places.length?`<section class="searchPlaces"><h3>Places</h3><div class="group">${places.map(({place:d,match})=>row('searchplace','MapPin',d.title,findP(d.person).name+(match?' · '+match.title:d.location?' · '+d.location:''),d.id)).join('')}</div></section>`:''}
+ ${places.length?`<section class="searchPlaces"><h3>Travel</h3><div class="group">${places.map(({place:d,match})=>row('searchplace','MapPin',d.title,match?.title||d.location,d.id)).join('')}</div></section>`:''}
  ${!list.length&&!people.length&&!places.length?'<p class="hint">No results</p>':''}`
 }
 
@@ -1204,7 +1340,6 @@ function editCategory(index){
  const item=state.categories[index],symbol=item?.icon||'Gift'
  sheet('category',item?'Edit category':'New category',`
  ${label('Name',input('categoryName',item?.name,'Category name','aria-label="Category name" maxlength="40"'))}
- ${toggle('showPlaces','Places shortcut',showsPlaces(item),'MapFold')}
  ${noteForAI(item,'Budget, preferences or what to look for in this category',true)}
  <div class="feature"><h3>Icon</h3><div class="catIcons" role="radiogroup" aria-label="Category icon">
  ${categoryIcons.map(k=>`<label><input type="radio" name="categoryIcon" value="${k}" aria-label="${k.replace(/([a-z])([A-Z])/g,'$1 $2')}" ${symbol===k?'checked':''}><span>${ic(k,22)}</span></label>`).join('')}
@@ -1227,7 +1362,6 @@ function saveCategory(){
  const list=state.categories.slice()
  const from=list[editIndex]?.name
  const name=val('categoryName'),item={name,icon:$('[name=categoryIcon]:checked').value}
- item.showPlaces=on('showPlaces')
  setAiNote(item)
  if(from)list[editIndex]=item
  else list.push(item)
@@ -1389,7 +1523,7 @@ function submit(){
   }else if(['move','duplicate'].includes(modal)){
    const who=val('person'),dup=modal==='duplicate'
    if(dup)state.gifts.unshift({...draft,id:uid(),sample:false,person:who,added:today(),bought:'',paid:null,remindOn:'',buyOn:'',giveOn:''})
-   else {Object.assign(draft,{person:who,sample:false});moveTrip(state,draft.id,who)}
+   else Object.assign(draft,{person:who,sample:false})
    changes((dup?'Copied to ':'Moved to ')+findP(who).name)
   }else if(modal==='buy'){
    const id=draft.id,was=clone(draft),bought=val('bought'),paid=amount(val('paid'))
@@ -1433,12 +1567,11 @@ function act(a,id,el){
   case 'plantype':planType=id;$$('.planswitch button',layer).forEach(b=>b.classList.toggle('active',b.dataset.id===id));return showPicks()
   case 'scheduleditem':return planSheet(id,planType)
   case 'schedulednew':return editGift('',pid||'me',planType)
-  case 'add':return sheet('add','Add',`<div class="group">${row('newgift','Gift','New wish','',pid||'me')+row('newperson','UserRoundPlus','New person')+row('places','MapFold','Places','Destinations & ideas',pid||'me')+row('schedule','CalendarPlus','Schedule for '+dayLabel(selected,true))}</div>`,'','',true)
+  case 'add':return sheet('add','Add',`<div class="group">${row('newgift','Gift','New wish','',pid||'me')+row('newperson','UserRoundPlus','New person')+row('places','Plane','Travel','Destinations & ideas')+row('schedule','CalendarPlus','Schedule for '+dayLabel(selected,true))}</div>`,'','',true)
   case 'newperson':return editPerson('')
   case 'editperson':return editPerson(id)
-  case 'deleteperson':return confirmIt('Remove person','Remove this person, their wishes and all their places?','Remove',()=>{
+  case 'deleteperson':return confirmIt('Remove person','Remove this person and their wishes?','Remove',()=>{
    const old=clone(state);state.people=state.people.filter(p=>p.id!==id);state.gifts=state.gifts.filter(x=>x.person!==id)
-   if(state.places)state.places=state.places.filter(d=>d.person!==id)
    if(pid===id)pid=''
    changes('Person removed',()=>{state=old;changes('Restored')})
   })
@@ -1450,10 +1583,16 @@ function act(a,id,el){
   case 'removeentry':el.closest('.entry').remove();return
   case 'addevent':$('#events').insertAdjacentHTML('beforeend',eventFields());$('#events .entry:last-child input').focus();return
   case 'addlink':$('#links').insertAdjacentHTML('beforeend',linkFields());$('#links .entry:last-child input').focus();return
-  case 'places':return openPlaces(id)
+  case 'places':return openPlaces()
   case 'viewphoto':return viewPhoto(id)
-  case 'tripplaces':return openPlaces(g.person,id)
-  case 'tripdetail':return detail(travel.origin)
+  case 'reorder':return togglePlaceOrder()
+  case 'placeup':case 'placedown':return stepPlace(id,a)
+  case 'clearplaces':travel.q='';$('#placeQuery').value='';renderPlaces();return
+  case 'toggledone':{
+   travel.hideDone=!travel.hideDone
+   $('.ideaGroups').classList.toggle('hideDone',travel.hideDone)
+   $('#tripProgress').innerHTML=ideaProgress(findPlace(travel.active));return
+  }
   case 'placeslist':return showPlaces()
   case 'newplace':return editTravel(false)
   case 'openplace':return openPlace(id)
@@ -1479,11 +1618,9 @@ function act(a,id,el){
    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)b?.animate?.([{transform:'scale(.7)'},{transform:'scale(1.24)'},{transform:'scale(1)'}],{duration:280})
    return
   }
-  case 'deletegift':return confirmIt('Delete wish','Remove this wish from your list?'+(linkedPlaces(id).length?' Its destinations will remain in Places.':''),'Delete',()=>{
-   const saved=linkedPlaces(id)
-   saved.forEach(d=>d.wish='')
+  case 'deletegift':return confirmIt('Delete wish','Remove this wish from your list?','Delete',()=>{
    const idx=state.gifts.indexOf(g);state.gifts.splice(idx,1)
-   changes('Wish removed',()=>{state.gifts.splice(idx,0,g);saved.forEach(d=>d.wish=id);changes('Wish restored')})
+   changes('Wish removed',()=>{state.gifts.splice(idx,0,g);changes('Wish restored')})
   })
   case 'status':status=id;category='';filter=blank();render();return
   case 'filter':return filters()
@@ -1520,15 +1657,13 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('input',e=>{
  if(modal==='ai'&&e.target.name==='aiQuestion')refreshBrief()
- if(e.target.name==='placeSearch'){travel.q=e.target.value;renderPlaces()}
+ if(e.target.name==='placeSearch'){travel.q=e.target.value;renderPlaces();$('#form').scrollTop=0}
  if(e.target.name==='pickplan')showPicks()
  if(e.target.name==='search'){query=e.target.value;results()}
  if(modal==='gift'&&['kind','currency','low','high'].includes(e.target.name))priceFields()
 })
 document.addEventListener('change',e=>{
  if(modal==='ai')return refreshBrief()
- if(e.target.name==='placePerson')return openPlaces(e.target.value)
- if(e.target.name==='placeWish'){travel.wish=e.target.value;travel.listScroll=0;travel.q='';return showPlaces()}
  if(e.target.name==='ideaKind')$('[name=title]',layer).placeholder=ideaHints[e.target.value]
  if(e.target.name==='jump'){selectDay(e.target.value);return}
  if(e.target.name==='gradients'){state.prefs.gradients=e.target.checked;render();persist()}
@@ -1576,9 +1711,10 @@ async function start(){
   try{stored=JSON.parse(localStorage.getItem(dbkey)||'null');storeType='local'}catch{}
  }
  stamp=stored?._stamp||''
+ const migrateTravel=stored?.places?.some(d=>'person' in d||'wish' in d)||stored?.categories?.some(c=>'showPlaces' in c)
  baseline=unpack(stored)
  state=baseline?snapshot(baseline):firstRun()
- if(!stored||storeType==='memory')await persist()
+ if(!stored||storeType==='memory'||migrateTravel)await persist()
  render(true)
  updateDaily()
  if('serviceWorker' in navigator){
