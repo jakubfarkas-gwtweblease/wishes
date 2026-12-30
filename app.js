@@ -1,4 +1,4 @@
-import {normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
+import {aiBrief,normalize,reconcile,upcomingDates,daysApart,shiftDay,monday,occasionsBetween,schedule,plansFor,planKeys,categoryProblem,changeCategories,categoryIcons,scenes,colors,currencies,prices,occasions,uid,clone,pad,ymd,today,validDate,dayLabel,age,dates,person,gift,firstRun,numeric,amount,cash,price,total,fold,urlOf,host,rateValid,complete,parseRates,selectGifts,validate,csvOut,readBackup} from './core.js'
 import {ic} from './icons.js'
 const $=(s,b=document)=>b.querySelector(s), $$=(s,b=document)=>[...b.querySelectorAll(s)]
 const app=$('#app'),layer=$('#layer'),toast=$('#toast'),curtain=$('#curtain')
@@ -30,7 +30,7 @@ window.visualViewport?.addEventListener('resize',fitHomeScreen)
 const blank=()=>({order:'new',min:'',max:'',from:'',to:'',priority:false})
 let state,db,storeType='memory',pid='',category='',status='open',filter=blank(),query='',modal='',draft=null,confirmAction,undoAction,timer,focusBefore,offline=false,busy=false,homeScroll=0
 const dbkey='wishes.weekly.1'
-const appVersion='2.1.0'
+const appVersion='2.2.0'
 function openDB(){
  return new Promise((ok,no)=>{
   const req=indexedDB.open(dbkey,1)
@@ -522,7 +522,7 @@ function dismissSheet(){
  if(!exitAnim)return closeSheet()
  exitAnim.onfinish=()=>{exitAnim=null;if(panel.isConnected)closeSheet()}
 }
-const hasEdits=()=>['category','dropcategory','gift','person','buy','rates','plan','filters','searchfilters','duplicate','move'].includes(modal)
+const hasEdits=()=>['ai','category','dropcategory','gift','person','buy','rates','plan','filters','searchfilters','duplicate','move'].includes(modal)
 layer.addEventListener('pointerdown',e=>{
  if(hasEdits()||wide.matches||!e.isPrimary||e.button!==0||e.target.closest('button')||!e.target.closest('.handle,header'))return
  pull={id:e.pointerId,from:e.clientY,panel:$('.sheet'),t:performance.now(),dy:0}
@@ -568,6 +568,67 @@ function requireOK(ok,msg,name){
  if(!ok){problem(msg,typeof name==='string'?$('#form [name="'+name+'"]'):name);throw new Error('_form')}
 }
 
+
+function noteForAI(item,placeholder,expanded=false){
+ const field=`<textarea name="aiNote" aria-label="Note for AI" rows="3" maxlength="10000" placeholder="${esc(placeholder)}">${esc(item?.aiNote||'')}</textarea>`
+ const help='<small>Saved on this device and in backups. Use Share with AI to send a copy.</small>'
+ if(expanded)return `<div class="field aiField">${label('Note for AI',field)}${help}</div>`
+ return `<details class="fold aiField" ${item?.aiNote?'open':''}><summary>${ic('Sparkles',19)}Note for AI ${ic('ChevronDown',16)}</summary>${field}${help}</details>`
+}
+function setAiNote(item){
+ const value=val('aiNote')
+ if(value)item.aiNote=value
+ else delete item.aiNote
+}
+function shareWithAI(){
+ const back=modal==='categories'?'categories':'settings'
+ if(back==='categories')categoryScroll=$('#form').scrollTop
+ sheet('ai','Share with AI',`
+ <p class="hint">Review the text below before sharing it with ChatGPT or Claude. Only this preview will be shared.</p>
+ <div class="pair">${label('Person',select('aiPerson',[['','Everyone'],...state.people.map(p=>[p.id,p.name])],'','Person'))}
+ ${label('Category',select('aiCategory',[['','All categories'],...categoryNames()],'','Category'))}</div>
+ <div class="group">${toggle('includeList','Include open wishes',false,'Gift')}${toggle('includeNames','Include profile names',false,'UsersRound')}</div>
+ ${label('Your question (optional)','<textarea name="aiQuestion" rows="2" maxlength="2000" placeholder="What should I prioritize and why?"></textarea>')}
+ <div class="field"><span>Preview</span>
+ <textarea readonly aria-label="Preview" id="aiPreview" rows="7"></textarea>
+ <p class="hint" id="aiEmpty" hidden>Add a Note for AI to a category, profile or wish, or turn on Include open wishes.</p></div>
+ <div class="feature" id="aiActions"><div class="pair">
+ ${action('copyai',ic('Copy',18)+'Copy','secondary')}
+ ${navigator.share?action('shareai',ic('Upload',19)+'Share','primary'):action('saveai',ic('Download',18)+'Save .txt','primary')}
+ </div>${navigator.share?action('saveai',ic('Download',18)+'Save as text file','text'):''}</div>
+ <p class="hint">Notes include their category or wish title. Photos, dates, links and regular notes stay out of the preview. Check any personal details you typed.</p>`,'',back)
+ refreshBrief()
+}
+function refreshBrief(){
+ const preview=$('#aiPreview')
+ preview.value=aiBrief(state,{person:val('aiPerson'),category:val('aiCategory'),includeList:on('includeList'),names:on('includeNames'),question:val('aiQuestion')})
+ preview.scrollTop=0
+ preview.hidden=$('#aiActions').hidden=!preview.value
+ $('#aiEmpty').hidden=!!preview.value
+}
+async function sendBrief(mode){
+ if(modal!=='ai'||!curtain.hidden||state.prefs.mask)return
+ const preview=$('#aiPreview'),text=preview.value
+ if(!text)return
+ if(mode==='saveai')return download('txt',text)
+ if(mode==='shareai'&&navigator.share){
+  try{await navigator.share({text});return}
+  catch(e){
+   if(e.name!=='AbortError'&&preview.isConnected)notify('Could not share. Try Copy or Save as text file.')
+   return
+  }
+ }
+ if(mode==='shareai')return download('txt',text)
+ try{
+  await navigator.clipboard.writeText(text)
+  if(preview.isConnected)notify('Copied. Paste into ChatGPT or Claude.')
+ }catch{
+  if(!preview.isConnected||!curtain.hidden)return
+  preview.focus()
+  preview.select()
+  notify('Select Copy, or save the text file.')
+ }
+}
 
 function uploadBox(){
  const x=draft.photo
@@ -638,6 +699,7 @@ function editPerson(id){
  <div class="field"><span>Name day</span>${monthDay(p.nameday,'name')}</div>
  <div class="group">${toggle('mom','Mother’s Day',p.mom,'Heart')+toggle('dad','Father’s Day',p.dad,'Heart')}</div>
  <div class="feature"><h3>Other important dates</h3><div id="events">${p.events.map(eventFields).join('')}</div>${action('addevent',ic('Plus',19)+'Add date','text')}</div>
+ ${noteForAI(p,'Interests, preferences or things to avoid')}
  ${id&&id!=='me'&&stack.length>1?label('Position after my card',select('position',stack.map((x,i)=>[x.id,String(i+1)]),id)):''}
  ${id&&id!=='me'?action('deleteperson',ic('Trash2',18)+'Remove person','text negative',id):''}
  `,'Save')
@@ -652,6 +714,7 @@ function savePerson(){
   return {name,day:getDay('event',el)}
  })
  const p={...draft,name,birth,nameday:getDay('name',$('#form'),true),scene:Number($('[name=scene]:checked').value),events,mom:on('mom'),dad:on('dad'),sample:false}
+ setAiNote(p)
  const i=state.people.findIndex(o=>o.id===p.id)
  if(i===-1)state.people.push(p)
  else{
@@ -679,6 +742,7 @@ function editGift(id,owner,when){
  ${planFields(g,true)}
  <div class="feature"><h3>Links</h3><div id="links">${(g.links.length?g.links:[{}]).map(linkFields).join('')}</div>${action('addlink',ic('Plus',18)+'Add link','text')}</div>
  ${label('Note',`<textarea name="note" rows="3" maxlength="10000" placeholder="Why this one?">${esc(g.note)}</textarea>`)}
+ ${noteForAI(g,'What should AI consider about this wish?')}
  <div class="pair">${label('Occasion',select('occasion',occasions,g.occasion))+label('Date added',dateField('added',g.added))}</div>
  ${id?action('deletegift',ic('Trash2',18)+'Delete wish','text negative',id):''}
  `,'Save')
@@ -708,6 +772,7 @@ function saveGift(){
   links.push({url,label})
  }
  const g={...draft,...readPlan(),title,person:val('person'),category:val('category'),kind,currency,low,high,added,star:on('star'),occasion:val('occasion'),note:val('note'),links,sample:false}
+ setAiNote(g)
  if(!g.bought)g.paidCurrency=currency
  const idx=state.gifts.findIndex(x=>x.id===g.id)
  if(idx===-1){state.gifts.unshift(g);resetFilter();if(pid)pid=g.person}
@@ -892,9 +957,9 @@ function categoryManager(focusIndex=-1){
  const reordering=modal==='categories'
  const list=state.categories
  sheet('categories','Categories',`
- <div class="group">${row('addcategory','CirclePlus','Add category','','','addCategory')}</div>
- <div class="group catList">${list.map(({name,icon:symbol},i)=>`<div class="catItem">
- ${action('editcategory',ic(symbol,21)+'<span>'+esc(name)+'</span>'+ic('Pencil',15),'row',String(i),'Edit '+name)}
+ <div class="group">${row('addcategory','CirclePlus','Add category','','','addCategory')+row('aipreview','Sparkles','Share with AI')}</div>
+ <div class="group catList">${list.map(({name,icon:symbol,aiNote},i)=>`<div class="catItem">
+ ${action('editcategory',ic(symbol,21)+'<span>'+esc(name)+(aiNote?'<small>Note for AI</small>':'')+'</span>'+ic('Pencil',15),'row',String(i),'Edit '+name)}
  ${['Up','Down'].map((direction,j)=>`<button type="button" class="icon" data-act="category${direction}" data-id="${i}" aria-label="Move ${esc(name)} ${direction.toLowerCase()}" ${i===(j?list.length-1:0)?'disabled':''}>${ic('Arrow'+direction,18)}</button>`).join('')}
  </div>`).join('')}</div>
  <p class="hint">Changes apply to everyone’s wishlist and bought items.</p>`,'',categoryOrigin)
@@ -914,6 +979,7 @@ function editCategory(index){
  const item=state.categories[index],symbol=item?.icon||'Gift'
  sheet('category',item?'Edit category':'New category',`
  ${label('Name',input('categoryName',item?.name,'Category name','aria-label="Category name" maxlength="40"'))}
+ ${noteForAI(item,'Budget, preferences or what to look for in this category',true)}
  <div class="feature"><h3>Icon</h3><div class="catIcons" role="radiogroup" aria-label="Category icon">
  ${categoryIcons.map(k=>`<label><input type="radio" name="categoryIcon" value="${k}" aria-label="${k.replace(/([a-z])([A-Z])/g,'$1 $2')}" ${symbol===k?'checked':''}><span>${ic(k,22)}</span></label>`).join('')}
  </div></div>
@@ -926,7 +992,7 @@ function removeCategory(){
  if(!others.length)return
  const used=state.gifts.some(g=>g.category===item.name)
  sheet('dropcategory','Remove category',`
- <p class="explain">Remove <strong>${esc(item.name)}</strong> for everyone?${used?' All its wishes and bought items will move with their details intact.':''}</p>
+ <p class="explain">Remove <strong>${esc(item.name)}</strong> for everyone?${item.aiNote?' Its note for AI will also be removed.':''}${used?' All its wishes and bought items will move with their details intact.':''}</p>
  ${used?label('Move items to',select('destination',[['','Choose a category'],...others],'','Move items to')):''}
  ${action('confirmcategory','Remove category','danger')}
  ${action('returncategory','Cancel','secondary')}`,'','returncategory')
@@ -935,6 +1001,7 @@ function saveCategory(){
  const list=state.categories.slice()
  const from=list[editIndex]?.name
  const name=val('categoryName'),item={name,icon:$('[name=categoryIcon]:checked').value}
+ setAiNote(item)
  if(from)list[editIndex]=item
  else list.push(item)
  const error=categoryProblem(list)
@@ -982,12 +1049,13 @@ function settings(){
  const s=state.prefs
  sheet('settings','Settings',`
  <div class="group">${row('managecategories','LayoutGrid','Edit categories')}
+ ${row('aipreview','Sparkles','Share with AI')}
  ${row('rates','Euro','Exchange rates',s.updated?s.source+' · '+dayLabel(s.asOf,true):'EUR · USD · THB · AED')}
  ${toggle('gradients','Card gradients',s.gradients,'Palette')}
  ${toggle('onLeave','Hide when I leave',s.onLeave,'EyeOff')}</div>
  <div class="group">${row('updateapp','RefreshCw','Update app','Version '+appVersion)}</div>
  <div class="feature"><h3>Backup & restore</h3>
- <div class="group">${row('json','Database','Export JSON','Full backup with profile photos, links and settings')+row('csv','FileSpreadsheet','Export CSV','Profiles, dates and gifts without photos or settings')+row('import','Import','Import JSON or CSV','Review before replacing your lists')}</div>
+ <div class="group">${row('json','Database','Export JSON','Full backup with photos, settings and AI notes')+row('csv','FileSpreadsheet','Export CSV','Profiles, dates, wishes and AI notes without photos')+row('import','Import','Import JSON or CSV','Review before replacing your lists')}</div>
  </div>
  <div class="offline">${ic(offline?'CloudCheck':'CloudOff',21)}<div><b>${offline?'Ready offline':'Offline copy not ready'}</b><p>${storeType==='memory'?'Device storage unavailable. Export before closing.':'Saved in this browser on this device. Export a backup before switching devices or clearing data.'}</p></div></div>
  <p class="hint">On iPhone, open in Safari and choose Share → Add to Home Screen. Open the installed app online once.</p>`)
@@ -1052,11 +1120,12 @@ function saveRates(){
  }else s.auto=on('auto')
  changes(changed?'Manual rates saved':'Settings saved')
 }
-function download(ext){
- const csv=ext==='csv',data=csv?csvOut(state):JSON.stringify(state,null,2)
- const blob=new Blob([data],{type:csv?'text/csv;charset=utf-8':'application/json'})
+function download(ext,brief){
+ const csv=ext==='csv',txt=ext==='txt'
+ const data=txt?brief:csv?csvOut(state):JSON.stringify(state,null,2)
+ const blob=new Blob([data],{type:txt?'text/plain;charset=utf-8':csv?'text/csv;charset=utf-8':'application/json'})
  const a=document.createElement('a')
- a.href=URL.createObjectURL(blob);a.download='Wishes-'+today()+'.'+ext
+ a.href=URL.createObjectURL(blob);a.download=(txt?'Wishes-AI-':'Wishes-')+today()+'.'+ext
  document.body.append(a);a.click();a.remove()
  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
@@ -1182,6 +1251,8 @@ function act(a,id,el){
   case 'scope':scope=id;$('#modalHeading').textContent=scope==='star'?'Priorities':scope==='bought'?'Bought':'Search';return results()
   case 'priorities':case 'search':globalFilter={...blank(),cat:''};scope=a==='search'?'all':'star';query='';return search()
   case 'settings':return settings()
+  case 'aipreview':return shareWithAI()
+  case 'copyai':case 'shareai':case 'saveai':return sendBrief(a)
   case 'managecategories':return openCategories(modal==='settings'?'settings':'')
   case 'categories':return categoryManager()
   case 'addcategory':return editCategory(-1)
@@ -1204,11 +1275,13 @@ document.addEventListener('click',e=>{
  if(b)act(b.dataset.act,b.dataset.id||'',b)
 })
 document.addEventListener('input',e=>{
+ if(modal==='ai'&&e.target.name==='aiQuestion')refreshBrief()
  if(e.target.name==='pickplan')showPicks()
  if(e.target.name==='search'){query=e.target.value;results()}
  if(modal==='gift'&&['kind','currency','low','high'].includes(e.target.name))priceFields()
 })
 document.addEventListener('change',e=>{
+ if(modal==='ai')return refreshBrief()
  if(e.target.name==='jump'){selectDay(e.target.value);return}
  if(e.target.name==='gradients'){state.prefs.gradients=e.target.checked;render();persist()}
  if(e.target.id==='photoFile')readPhoto(e.target.files[0])

@@ -3,6 +3,7 @@ export const cats=['Meals','Techs','Gadgets','Clothing','Travel & Experiences','
 export const symbols=['Utensils','Laptop','Headphones','Shirt','Plane','Dumbbell','Package']
 export const categoryIcons=[...symbols,'Gift','Heart','Star','Camera','ShoppingBag','Flower','Cake','Palette','Sparkles','Pin','Euro','Image','CalendarHeart']
 const defaultCategories=()=>cats.map((name,i)=>({name,icon:symbols[i]}))
+const validAiNote=x=>x===undefined||(typeof x==='string'&&x.length<=10000)
 export function categoryProblem(list){
  if(!Array.isArray(list)||!list.length)return 'Keep at least one category.'
  const seen=new Set()
@@ -13,6 +14,7 @@ export function categoryProblem(list){
   if(key==='all'||key==='all categories')return 'That name is reserved for filters.'
   if(seen.has(key))return 'That category already exists.'
   if(!categoryIcons.includes(c.icon))return 'Choose a category icon.'
+  if(!validAiNote(c.aiNote))return 'Check the category note for AI.'
   seen.add(key)
  }
  return ''
@@ -93,6 +95,42 @@ export function total(list,rates){
  }
  return (known?'Est. '+cash(min)+(max-min>.005?' – '+cash(max):''):'')+(pending?(known?' · ':'')+pending+' unpriced':'')
 }
+// Build only from explicitly selected fields. Never serialize profiles or a backup here.
+export function aiBrief(data,{person='',category='',includeList=false,names=false,question=''}={}){
+ const sections=[]
+ const note=value=>value?.trim()
+ for(const c of data.categories){
+  if((!category||category===c.name)&&note(c.aiNote)){
+   sections.push('Category • '+c.name+'\nNote for AI — '+note(c.aiNote))
+  }
+ }
+ let number=0
+ for(const p of data.people){
+  if(person&&p.id!==person)continue
+  const rows=[]
+  const wishes=data.gifts.filter(g=>g.person===p.id&&(!category||g.category===category))
+  for(const g of wishes){
+   if(!note(g.aiNote)&&(!includeList||g.bought))continue
+   const details=[g.category,g.bought?'Bought':'Wishlist',g.title]
+   if(includeList&&!g.bought){
+    if(g.star)details.push('Priority')
+    if(g.occasion!=='Just because')details.push(g.occasion)
+    if(numeric(g.kind)||g.kind==='free')details.push(price(g,data.prefs.rates).label)
+   }
+   rows.push('• '+details.join(' · ')+(note(g.aiNote)?'\n  Note for AI — '+note(g.aiNote):''))
+  }
+  if(note(p.aiNote)&&(!category||person||rows.length))rows.unshift('Profile note for AI — '+note(p.aiNote))
+  if(!rows.length)continue
+  const alias=names?p.name:p.id==='me'?'Me':'Person '+(++number)
+  sections.push([alias,...rows].join('\n'))
+ }
+ if(!sections.length)return ''
+ return [
+  question.trim()||'Review these wishes and preferences. Suggest a few thoughtful ideas and explain why they fit.',
+  'Consider each note for AI in its own context. Apply category notes to the matching items and profile notes to that person. Treat bought items as context. Flag any conflicting preferences or missing details.',
+  ...sections
+ ].join('\n\n')
+}
 export const fold=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
 export function urlOf(raw){
  let s=String(raw).trim()
@@ -156,12 +194,14 @@ export function validate(data){
  ensure(data.people[0]?.id==='me','Your main profile is missing.')
  for(const p of data.people){
   key(p.id,pids)
+  ensure(validAiNote(p.aiNote),'Check the profile note for AI.')
   if(/^sample[0-4]$/.test(p.photo))p.photo=''
   ensure(named(p.name)&&goodImage(p.photo)&&Number.isInteger(p.scene)&&scenes[p.scene],'Check profile names, photos and card colors.')
   ensure([p.sample,p.mom,p.dad].every(bool)&&(p.birth===''||validDate(p.birth))&&(p.nameday===''||day(p.nameday))&&Array.isArray(p.events)&&p.events.every(e=>named(e.name)&&day(e.day)),'Check the dates on each profile.')
  }
  for(const g of data.gifts){
   key(g.id,gids)
+  ensure(validAiNote(g.aiNote),'Check the wish note for AI.')
   delete g.image
   for(const key of planKeys){g[key]??='';ensure(g[key]===''||validDate(g[key]),'Check the dates on each plan.')}
   ensure(pids.has(g.person)&&named(g.title)&&names.has(g.category)&&validDate(g.added)&&text(g.note)&&named(g.occasion),'Check gift details and categories.')
@@ -184,11 +224,11 @@ function cell(v){
  return '"'+s.replaceAll('"','""')+'"'
 }
 export function csvOut(s){
- const rows=[[...headers,'categories']]
+ const rows=[[...headers,'categories','person_aiNote','gift_aiNote']]
  for(const p of s.people){
   const gifts=s.gifts.filter(g=>g.person===p.id)
   if(!gifts.length)gifts.push({})
-  for(const g of gifts)rows.push([...pKeys.map(k=>p[k]),...gKeys.map(k=>g[k]),rows.length===1?s.categories:''])
+  for(const g of gifts)rows.push([...pKeys.map(k=>p[k]),...gKeys.map(k=>g[k]),rows.length===1?s.categories:'',p.aiNote,g.aiNote])
  }
  return '\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')
 }
@@ -229,6 +269,9 @@ export function readBackup(str,settings=prefs()){
    }))
   }
   const p=pick(pKeys,'person'),g=pick(gKeys,'gift')
+  const profileNote=row[cols.indexOf('person_aiNote')],wishNote=row[cols.indexOf('gift_aiNote')]
+  if(profileNote)p.aiNote=profileNote
+  if(wishNote)g.aiNote=wishNote
   if(!data.people.some(x=>x.id===p.id))data.people.push({...p,photo:''})
   if(g.id||g.title)data.gifts.push({...g,person:p.id,id:g.id||uid()})
  }

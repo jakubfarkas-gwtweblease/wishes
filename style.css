@@ -480,3 +480,10 @@ html::-webkit-scrollbar{display:none}
 .catIcons span{display:grid;place-items:center;min-height:48px;color:#c5ccda;background:#343740;border-radius:15px}
 .catIcons input:checked+span{background:var(--accent);color:#15252d}
 .catIcons input:focus-visible+span{outline:2px solid white;outline-offset:2px}
+
+.aiField small{display:block;color:#bbc2cf;line-height:1.45}
+details.aiField[open]>*+*{margin-top:8px}
+.aiField textarea{min-height:84px}
+textarea[name="aiQuestion"]{min-height:66px}
+#aiPreview{background:#1c1e24;color:#edf0f7;line-height:1.45;height:clamp(150px,24dvh,290px);resize:vertical;user-select:text;-webkit-user-select:text}
+#aiActions{gap:4px}

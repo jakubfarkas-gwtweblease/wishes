@@ -10,6 +10,12 @@ Profiles, photos, links and plans stay in the browser on the current device. Kee
 
 Exchange rate updates request public EUR rates for USD, THB and AED. You can turn off daily updates in Settings.
 
+## Notes for AI
+
+Add a **Note for AI** to a category, profile or wish. In **Settings → Share with AI**, choose a person or category and review the preview. Copy it into a chat, use the device share menu if available, or attach the text file. The public app URL contains no saved notes.
+
+The preview includes notes and their labels by default. Names and the open wishlist are optional. Regular wish notes, photos, links and calendar dates stay out of the preview. Review anything personal you typed before sharing. Both JSON and CSV backups include AI notes.
+
 ## Run
 
 Serve this directory over HTTPS. For GitHub Pages, publish the root of the main branch. There is no build step. After the first online visit, check **Settings → Ready offline**.
