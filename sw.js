@@ -1,4 +1,4 @@
-const APP_VERSION='2.5.0'
+const APP_VERSION='2.5.1'
 const VERSION='wishes-weekly-v'+APP_VERSION
 self.addEventListener('message',event=>{
  if(event.data?.type==='wishes:version')event.ports[0]?.postMessage(APP_VERSION)

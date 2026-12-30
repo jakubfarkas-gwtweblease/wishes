@@ -488,6 +488,15 @@ html::-webkit-scrollbar{display:none}
  /* Some standalone viewports already leave a strip below the app. */
  html,body,#app{height:100%;overflow:hidden;overscroll-behavior:none}
  #app{height:var(--visible-height,100dvh);max-height:100%}
+ @supports (-webkit-touch-callout:none){
+  @media (orientation:portrait) and (display-mode:standalone), (orientation:portrait) and (display-mode:fullscreen){
+   /* WebKit can start a Home Screen app one status bar short. Request
+      the large viewport on the page itself, bounded by the reported inset.
+      Keep the profile within the dynamic viewport and the dock on its own measurement. */
+   html,body{height:100vh;max-height:calc(100dvh + var(--safeT))}
+   #app.viewProfile{height:100dvh}
+  }
+ }
  .layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100%;min-height:0;overflow:hidden;isolation:isolate;
   --dock-size:56px;--dock-edge:max(3px,calc(max(9px,var(--safeB) + 3px) - var(--outside-bottom,0px)))}
  .pane{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
